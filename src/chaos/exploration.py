@@ -21,13 +21,13 @@ from src.log_retention import trim_records
 
 logger = logging.getLogger(__name__)
 
-EVENT_FOLLOWUPS = {'event_hero_menu', 'hero_departure', 'event_intro', 'map', 'battle_setup', 'battle', 'story', 'story_confirm',
+EVENT_FOLLOWUPS = {'event_hero_menu', 'hero_departure', 'event_intro', 'map', 'battle_setup', 'battle', 'story', 'cn_story', 'story_confirm',
     'rank_menu', 'rank_result', 'rank_reward', 'event', 'unknown_event', 'event_result',
     'unknown_event_result', 'loot', 'event_loot_popup', 'event_loot_consume',
     'recruit_reward', 'unclaimed_reward', 'battle_unclaimed_reward', 'event_warning', 'levelup', 'victory', 'battle_rank_complete'} | TERMINALS
 REWARD_POPUPS = {'rank_result': 'rank_close', 'event_loot_popup': 'event_loot_close', 'levelup': 'level_close'}
 POPUP_FOLLOWUPS = EVENT_FOLLOWUPS | {'rest', 'supply', 'shop'}
-STORY_FOLLOWUPS = {'map', 'battle_setup', 'battle', 'story', 'levelup', 'victory',
+STORY_FOLLOWUPS = {'map', 'battle_setup', 'battle', 'story', 'cn_story', 'levelup', 'victory',
     'battle_rank_complete', 'rank_reward', 'recruit_reward', 'loot', 'rank_result',
     'event_loot_popup', 'event', 'unknown_event', 'event_result', 'unknown_event_result'} | TERMINALS
 
@@ -89,7 +89,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
             try:
                 screen = self.adb.capture_frame()
             except (OSError, subprocess.TimeoutExpired, cv2.error) as exc:
-                logger.warning('화면 캡처 실패 (%d/%d): %s', attempt, attempts, exc)
+                logger.warning('画面捕获失败 (%d/%d): %s', attempt, attempts, exc)
                 screen = None
             if screen is not None and screen.shape[:2] == (720,1280):
                 break
@@ -121,7 +121,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
                 if attempt == attempts:
                     self._save_failure_diagnostic('recognition_timeout', phase)
                     raise
-                logger.warning('%s: 화면 인식 재시도 %d/%d (입력 없음)', phase, attempt+1, attempts)
+                logger.warning('%s: 重试画面识别 %d/%d (无输入)', phase, attempt+1, attempts)
                 if self.stop_event.wait(self.observer.config.get('recognition_retry_seconds', 1)):
                     raise _Stopped()
 
@@ -196,9 +196,9 @@ class NodeProgressionBot(KnightRecruitmentBot):
             path.with_suffix('.json').write_text(json.dumps(metadata, ensure_ascii=False,
                 indent=2), encoding='utf-8')
             self.diagnostic_files.add(path.with_suffix('.json').name)
-            logger.warning('탐사 진단 기록: %s (.png, .json)', path)
+            logger.warning('探索诊断记录: %s (.png, .json)', path)
         except Exception:
-            logger.exception('탐사 진단 기록 저장 실패 — 기존 오류를 유지합니다.')
+            logger.exception('保存探索诊断记录失败 — 保留原有错误。')
 
     def _report(self, label, screen, metadata=None):
         if not self.save_unknown_events or self.report_dir is None or self.report_sequence >= 12: return
@@ -357,14 +357,14 @@ class NodeProgressionBot(KnightRecruitmentBot):
             if ready(self._capture()) == bounds:
                 if bounds[0] == 'followup':
                     if bounds[1] == state:
-                        logger.info('%s: 남은 보상 확인 — 계속 탐사 입력 보류, 보상 재검사', phase)
+                        logger.info('%s: 检查剩余奖励 — 暂缓继续探索输入，重新检查奖励', phase)
                     else:
-                        logger.info('%s: 닫기 전 화면 전환 확인 (%s → %s), 새 화면 처리', phase, state, bounds[1])
+                        logger.info('%s: 关闭前确认画面切换 (%s → %s)，处理新画面', phase, state, bounds[1])
                     return bounds[1]
                 self._tap(bounds)
                 return
             self._check_stop()
-            logger.warning('%s: 클릭 직전 화면 변경, 입력 없이 재확인', phase)
+            logger.warning('%s: 点击前画面发生变化，不输入并重新确认', phase)
         if followups:
             # The final pre-input frame may already be the destination. Let it
             # stabilize even when the source-check retry budget is exhausted.
@@ -400,10 +400,10 @@ class NodeProgressionBot(KnightRecruitmentBot):
                 screen = self._capture()
                 observed = self._classify(screen)
                 if observed in allowed:
-                    logger.info('%s: 시간 초과 직후 기대 화면 확인 (%s), 안정화 확인 진행', phase, observed)
+                    logger.info('%s: 超时后立即确认预期画面 (%s)，继续确认是否稳定', phase, observed)
                     return self._state(phase + ' 시간 초과 후 화면 확인', allowed)
-                logger.warning('%s: 후속 화면 확인 실패, 현재 화면=%s, 기대 화면=%s',
-                               phase, observed or '미인식', ', '.join(sorted(allowed)))
+                logger.warning('%s: 后续画面确认失败，当前画面=%s，预期画面=%s',
+                               phase, observed or '未识别', ', '.join(sorted(allowed)))
                 if observed == state and self._find_control(screen, marker):
                     raise RecognitionTimeout(f'{phase}: 닫기 입력 후에도 결과창이 남아 있습니다.') from exc
                 raise
@@ -420,14 +420,31 @@ class NodeProgressionBot(KnightRecruitmentBot):
                     return self._state(phase + ' 재입력 취소 후 화면 확인', allowed)
                 continue
             retries += 1
-            logger.warning('%s: 결과창과 닫기 버튼 재확인, 닫기 재입력 %d/%d', phase, retries, max_retries)
+            logger.warning('%s: 重新确认结果窗口和关闭按钮，再次点击关闭 %d/%d', phase, retries, max_retries)
             self._tap(value)
             if after_input:
                 after_input()
             sent_at = time.monotonic()
 
+    def _cn_story_advance(self):
+        """国服剧情对白：点底部继续箭头，等待下一页或后续画面。"""
+        screen = self._capture()
+        bounds = self.observer.find(screen, 'cn_story_advance') or self.observer.find(screen, 'event_advance')
+        if bounds:
+            self._tap(bounds)
+        elif self.observer.find(screen, 'cn_story_skip'):
+            # 对白显示中/无底部箭头时，点对话框区域推进下一句
+            self._tap((640, 550, 0, 0))
+        else:
+            raise RecognitionTimeout('国服剧情继续箭头未确认')
+        allowed = EVENT_FOLLOWUPS | {'map', 'battle', 'rest', 'supply', 'shop'} | TERMINALS
+        return self._state('国服剧情下一页确认', allowed)[0]
+
     def _story(self, state):
         try:
+            if state == 'cn_story':
+                self._story_skip_confirmation_pending = False
+                return self._cn_story_advance()
             if state == 'story_confirm' and not getattr(self, '_story_skip_confirmation_pending', False):
                 raise RecognitionTimeout('스토리 스킵 입력 이력이 없어 확인 입력을 보류합니다.')
             allowed = set(STORY_FOLLOWUPS)
@@ -481,14 +498,14 @@ class NodeProgressionBot(KnightRecruitmentBot):
             if self.event_context and state in ('event', 'unknown_event'):
                 # An event battle can return directly to another choice page.
                 # Let the event flow re-observe and validate the next choice.
-                logger.info('이벤트 전투 후 선택 화면 복귀: %s', state)
+                logger.info('事件战斗后返回选择画面: %s', state)
                 return
             if state in ('event_hero_menu', 'victory', 'battle_rank_complete', 'levelup', 'event_loot_popup', 'rank_result', 'rank_reward',
                          'rank_menu', 'recruit_reward', 'loot', 'event_result', 'unknown_event_result', 'map'):
                 self.auto_verified = True
                 self.stats['auto_verified'] = True
                 return
-            if state in ('story', 'story_confirm'):
+            if state in ('story', 'story_confirm', 'cn_story'):
                 next_state = self._story(state)
                 if next_state != 'battle':
                     # Reward/terminal/setup screens belong to the dispatcher,
@@ -547,7 +564,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
                         pass
                 if sub_rank is not None:
                     target_name = HERO_NAMES.get(target, target)
-                    logger.info('%s 랭크 판독 불가 — %s 5랭크(MAX)로 판단하여 다음 우선순위 영웅으로 전환합니다.', target_name, target_name)
+                    logger.info('%s 等级无法判定 — 按 %s 的5等级(MAX)处理，切换为下一优先级英雄。', target_name, target_name)
                     rank = 5
                 else:
                     raise RecognitionPending(f'{HERO_NAMES.get(target, target)} 랭크를 확실하게 읽지 못했습니다.')
@@ -634,7 +651,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
     def _supply(self):
         screen = self._capture()
         if screen is not None and (self._classify(screen) in ('unclaimed_reward', 'story_confirm') or self._find_control(screen, 'story_confirm')):
-            logger.info('보급 노드: 진입 시 미획득 알림 팝업 감지 — 취소 버튼으로 닫고 전리품 획득 시도')
+            logger.info('补给节点: 进入时检测到未获得提示弹窗 — 点击取消关闭并尝试获取战利品')
             cancel_btn = self._find_control(screen, 'story_cancel')
             if not cancel_btn:
                 buttons = self.observer.recruit_skip_buttons(screen)
@@ -692,7 +709,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
                                 or self._find_control(verified, 'supply_done')
                                 or self._find_control(verified, 'supply_loot') != retry_btn):
                             break
-                        logger.warning('보급 전리품 획득: 현재 버튼 재확인 후 재입력 %d/2', attempt)
+                        logger.warning('获取补给战利品: 重新确认当前按钮后再次输入 %d/2', attempt)
                         self._tap(retry_btn)
                 if loot_entered or self._classify(self._capture()) == 'loot':
                     state = 'loot'
@@ -730,7 +747,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
 
             state = self._wait('보급 떠나기 후 결과(지도 또는 미획득 팝업) 확인', after_leave)[0]
             if state == 'unclaimed_reward':
-                logger.info('보급 노드: 미획득 전리품 팝업 감지 — 확인 버튼 클릭하여 퇴장 진행')
+                logger.info('补给节点: 检测到未获得战利品弹窗 — 点击确认按钮并离开')
                 confirm_btn = self._wait('미획득 전리품 팝업 확인 버튼', lambda s: self._find_control(s, 'story_confirm'))
                 def popup_closed(after, before):
                     return (self._classify(after) == 'map' or not self._find_control(after, 'story_confirm')), None
@@ -753,7 +770,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
         try:
             state = self._state('상점 퇴장 확인', {'map','shop_exit_confirm'})
             if state == 'shop_exit_confirm':
-                logger.info('상점 나가기 직후 확인·취소 버튼 확인 — 확인을 눌러 퇴장')
+                logger.info('离开商店后立即查看确认/取消按钮 — 点击确认退出')
                 self._shop_confirm()
             else:
                 self.stats['nodes'] += 1
@@ -763,7 +780,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
     def _purchase_future_investment(self):
         offer = self._wait('미래 투자 상품·가격·재화 확인', self.observer.shop_investment_offer)
         if offer[0] == 'skip':
-            logger.info('미래 투자 구매 생략: 미진열·구매 완료·금지·재화 부족')
+            logger.info('跳过未来投资购买: 未上架·已购买完成·禁止·货币不足')
             return
         before_screen = self._capture()
         if self.observer.shop_investment_offer(before_screen) != offer:
@@ -779,7 +796,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
                 return ('insufficient',)
             return ('confirm',) if state == 'shop_purchase_confirm' else None
         if self._wait('상품 구매 확인 창 또는 재화 부족 안내', opened)[0] == 'insufficient':
-            logger.info('미래 투자 구매 생략: 게임의 재화 부족 안내 확인')
+            logger.info('跳过未来投资购买: 检测到游戏内货币不足提示')
             return
         def confirm(screen):
             if self._classify(screen) != 'shop_purchase_confirm': return None
@@ -796,13 +813,13 @@ class NodeProgressionBot(KnightRecruitmentBot):
         if confirm(self._capture()) != action:
             raise RecognitionTimeout('구매 확정 직전 화면 변경')
         if action[0] == 'cancel':
-            logger.info('미래 투자 구매 취소: %s', action[1])
+            logger.info('取消未来投资购买: %s', action[1])
             self._dismiss_popup('상품 불일치 구매 취소', 'shop_purchase_confirm', 'shop_purchase_cancel', {'shop'})
             return
         last_change_pixels = None
         last_state = None
         changed_digits = None
-        logger.info('미래 투자 구매 확정: 보유 파편 %d, 가격 %d — 구매 후 숫자 표시 변화로 확인', balance, price)
+        logger.info('确认未来投资购买: 持有碎片 %d, 价格 %d — 通过购买后数值变化确认', balance, price)
         self._tap(action[1:])
         def completed(screen):
             nonlocal last_change_pixels, last_state, changed_digits
@@ -841,10 +858,10 @@ class NodeProgressionBot(KnightRecruitmentBot):
             logger.warning(reason)
             raise RecognitionTimeout(reason) from exc
         if outcome[0] == 'insufficient':
-            logger.info('미래 투자 구매 실패: 재화 부족 안내 — 재클릭 없이 퇴장')
+            logger.info('未来投资购买失败: 货币不足提示 — 不再点击并退出')
             return
         self.stats['shop_purchases'] = self.stats.get('shop_purchases', 0)+1
-        logger.info('미래 투자 구매 완료: 상점 복귀 및 파편 숫자 표시 변화 안정 확인 (변화 %d픽셀)', last_change_pixels)
+        logger.info('未来投资购买完成: 已返回商店并确认碎片数值变化稳定 (变化 %d 像素)', last_change_pixels)
 
     def _shop_confirm(self):
         self._dismiss_popup('상점 구매 없이 퇴장 확인', 'shop_exit_confirm', 'story_confirm', {'map'})
@@ -865,10 +882,10 @@ class NodeProgressionBot(KnightRecruitmentBot):
             bosses = self._wait('정산 보스 처치 횟수 확인', count)[0]
             self.stats['summary_boss_count'] = bosses
             cleared = bosses == 3
-            logger.info('탐사 정산 판정: 보스 처치 %d/3, 완주=%s', bosses, cleared)
+            logger.info('探索结算判定: 击败首领 %d/3, 通关=%s', bosses, cleared)
             self.stats['outcome'] = 'victory' if cleared else 'incomplete'
             if not cleared:
-                logger.info('탐사 미완주 정산: 보스 처치 %d/3 — 완주 횟수에 포함하지 않습니다.', bosses)
+                logger.info('探索未通关结算: 击败首领 %d/3 — 不计入通关次数。', bosses)
         self._record('expedition_summary')
         self._guarded_tap('탐사 정산 닫기', 'expedition_summary', 'summary_close', exiting=True)
         self._state('탐사 초기 화면 복귀', {'exploration_entry'}, retry_tap=lambda s: self.observer.find(s, 'summary_close'))
@@ -908,7 +925,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
             return self._event()
         if state in ('event_result', 'unknown_event_result'):
             return self._event_result()
-        if state in ('story', 'story_confirm'):
+        if state in ('story', 'story_confirm', 'cn_story'):
             self._story(state)
             return self._state('스크립트 이후 화면 확인', EVENT_FOLLOWUPS)
         if state == 'loot':
@@ -999,7 +1016,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
             if not any(self.observer.loot_consume_icon_in_slot(screen, icon, slot) for slot in filled):
                 targets.append((point, icon))
         needed = len(initial)-len(filled)
-        logger.info('전리품 소모 슬롯 확인: 총 %d개, 이미 선택 %d개, 추가 선택 %d개', len(initial), len(filled), needed)
+        logger.info('确认消耗战利品槽位: 共 %d 个, 已选 %d 个, 追加选择 %d 个', len(initial), len(filled), needed)
         if len(targets) < needed:
             raise RecognitionTimeout('필요한 수의 서로 다른 소모 전리품을 확인하지 못했습니다.')
         for (x, y), icon in targets[:needed]:
@@ -1074,7 +1091,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
 
         for attempt in range(3):
             if attempt:
-                logger.warning('이벤트 선택지 변경 감지 — 입력 없이 1초 대기 후 새 후보 확인 (%d/3)', attempt + 1)
+                logger.warning('检测到事件选项变化 — 不输入，等待 1 秒后确认新候选 (%d/3)', attempt + 1)
                 if self.stop_event.wait(1):
                     raise _Stopped()
             # _wait requires consecutive stable observations. A retry starts
@@ -1084,7 +1101,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
                 self._accept_event_page(ready_val[1])
                 return ready_val[1]
             if ready_val[0] == 'result':
-                logger.info('자동 탐사 [미등록 이벤트]: 대기 중 결과/대화 화면 감지 — 결과 닫기 진행')
+                logger.info('自动探索 [未登记事件]: 等待中检测到结果/对话画面 — 继续关闭结果')
                 return self._event_result()
             cards, signature = ready_val
 
@@ -1105,7 +1122,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
         else:
             raise RecognitionTimeout('이벤트 선택지가 계속 변경됩니다 — 추가 입력 없이 중지')
         self._report('selected',fresh,{'mode':self.event_mode,'target':target})
-        logger.info('이벤트 선택 확정: 방식=%s, 후보=%d개, 위치=%s', self.event_mode, len(available), target)
+        logger.info('事件选择已确定: 方式=%s, 候选=%d 个, 位置=%s', self.event_mode, len(available), target)
         self._last_event_choice_bounds = target
         self._tap(target)
         state = self._event_transition(signature, choice_warning=True)
@@ -1138,7 +1155,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
             remaining.remove(target)
             _, y, _, _ = target
             portrait = screen[y+6:y+71, 510:630].copy()
-            logger.info('이벤트 영웅 무작위 선택: 남은 후보=%d명, 카드=%s', len(remaining)+1, target)
+            logger.info('随机选择事件英雄: 剩余候选=%d 名, 卡片=%s', len(remaining)+1, target)
             self._tap(target)
             def selected(frame):
                 return self.observer.event_hero_selected(frame, target, portrait)
@@ -1146,7 +1163,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
             if selected(self._capture()) != selection:
                 raise RecognitionTimeout('이벤트 영웅 선택 상태 변경 — 실행 없이 중지')
             if selection[0] == 'disabled':
-                logger.info('이벤트 영웅 실행 비활성 — 해당 후보 제외 후 다른 영웅 확인')
+                logger.info('事件英雄执行不可用 — 排除该候选后检查其他英雄')
                 continue
             self._tap(selection[1])
             break
@@ -1177,7 +1194,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
             value = self._wait('이벤트 영웅 승인 후 다음 화면', confirmed)[0]
         self.stats['event_hero_actions'] = self.stats.get('event_hero_actions', 0) + 1
         self._accept_event_page(value)
-        logger.info('이벤트 영웅 실행 완료 — 다음 화면: %s', value)
+        logger.info('事件英雄执行完成 — 下一画面: %s', value)
         return value
 
     def _event_intro(self):
@@ -1185,7 +1202,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
         if self._classify(screen) != 'event_intro':
             raise RecognitionTimeout('이벤트 설명 입력 전 화면 변경')
         text = self.observer.event_intro_text_mask(screen)
-        logger.info('이벤트 진입 설명창 확인 — 본문을 한 번 눌러 다음 화면 확인')
+        logger.info('确认事件进入说明窗口 — 点击正文一次以确认下一画面')
         self._tap((640, 490, 0, 0))
         def changed(frame):
             state = self._classify(frame)
@@ -1224,7 +1241,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
                 if advance:
                     break
             self._check_stop()
-            logger.info('이벤트 결과 클릭 전 화면 변화 — 입력 없이 재판별')
+            logger.info('点击事件结果前画面变化 — 不输入，重新判断')
         else:
             raise RecognitionTimeout('이벤트 결과 화면 변경 반복 — 입력 없이 중지')
         if self._classify(screen) == 'unknown_event_result':
@@ -1315,7 +1332,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
             self._finish_results()
         elif state == 'exploration_entry':
             self.stats.update(status='stopped', reason='초기 화면 복귀 — 최종 클리어 정산 미확인')
-        elif state == 'map' or (not self.event_context and state in ('story','story_confirm')):
+        elif state == 'map' or (not self.event_context and state in ('story','story_confirm','cn_story')):
             self.stats['nodes'] += 1
 
     def _skip_recruit_reward(self):
@@ -1351,7 +1368,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
                     continue
                 if result[0] == 'followup':
                     return result[1]
-                logger.info('추가 영웅 보상 건너뛰기 직후 확인·취소 버튼 확인 — 확인을 눌러 계속 탐사')
+                logger.info('跳过额外英雄奖励后立即查看确认/取消按钮 — 点击确认继续探索')
                 self._tap(result[1:5])
                 self._recruit_skip_confirmation_pending = False
                 return self._state('영웅 보상 건너뛰기 이후 화면',
@@ -1380,7 +1397,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
                 or abs(current[1] - target[1]) > 10 or abs(current[2] - target[2]) > 10):
             raise RuntimeError('노드 후보 변경')
         self.current_node_kind = kind
-        logger.info('자동 탐사 선택 노드: %s', kind)
+        logger.info('自动探索选择节点: %s', kind)
         self.event_context = kind == 'event'
         self._tap(target[1:])
         detail_states = {node: {node+'_detail'} for node in self.observer.config['supported_nodes']}
@@ -1404,7 +1421,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
         self._tap(enter_bounds)
         self._event_intro_pending = kind == 'event'
         target_state = {'battle':'battle_setup','elite':'battle_setup','boss':'battle_setup','rest':'rest','supply':'supply','shop':'shop','event':'event'}[kind]
-        allowed = {target_state,'story','story_confirm'}
+        allowed = {target_state,'story','story_confirm','cn_story'}
         if kind == 'event': allowed.update(EVENT_FOLLOWUPS - {'map'})
         if kind == 'supply': allowed.update({'unclaimed_reward'})
         self._state('노드 내부 진입 확인', allowed, retry_tap=lambda s: self.observer.find(s, 'enter_node'))
@@ -1450,9 +1467,9 @@ class NodeProgressionBot(KnightRecruitmentBot):
                     self._enter_confirmed_node(state[:-len('_detail')])
                 elif state == 'battle_setup':
                     self._guarded_tap('전투 시작', state, 'battle_start')
-                    self._state('전투 화면 대기', {'battle','story','story_confirm'})
+                    self._state('전투 화면 대기', {'battle','story','story_confirm','cn_story'})
                 elif state == 'battle': self._battle()
-                elif state in ('story','story_confirm'): self._story(state)
+                elif state in ('story','story_confirm','cn_story'): self._story(state)
                 elif state == 'rest': self._rest()
                 elif state == 'supply': self._supply()
                 elif state == 'loot': self._loot()
@@ -1494,7 +1511,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
                         def closed(after, before):
                             return (self.observer.find(after, 'story_confirm') is None), None
                         self._tap_with_verify(confirm_btn, '미획득 보상 확인', closed, max_retries=3)
-                        allowed = {'map','story','story_confirm','expedition_summary','exploration_entry','event','unknown_event','event_result','unknown_event_result','event_loot_popup','recruit_reward','rank_result','levelup','event_loot_consume'}
+                        allowed = {'map','story','story_confirm','cn_story','expedition_summary','exploration_entry','event','unknown_event','event_result','unknown_event_result','event_loot_popup','recruit_reward','rank_result','levelup','event_loot_consume'}
                         self._state('보상 확인 후 복귀', allowed)
                     else:
                         raise RecognitionTimeout('미등록 확인창의 의미를 확인하지 못했습니다.')
@@ -1506,7 +1523,7 @@ class NodeProgressionBot(KnightRecruitmentBot):
         except Exception as exc:
             self.stats.update(status='failed', reason=str(exc))
             self._record('failed')
-            logger.exception('노드 진행 중지')
+            logger.exception('节点推进已停止')
         return self.get_stats()
 
 
@@ -1550,9 +1567,9 @@ class ExplorationBot:
             parent.mkdir(parents=True, exist_ok=True)
             folder = Path(tempfile.mkdtemp(prefix='chaos_recruitment_', dir=parent))
             self.debug_recorder = ExplorationDebugRecorder(folder / 'debug')
-            logger.info('탐사 디버그 기록: %s', self.debug_recorder.directory)
+            logger.info('探索调试记录: %s', self.debug_recorder.directory)
         except OSError:
-            logger.warning('탐사 디버그 기록 초기화 실패', exc_info=True)
+            logger.warning('重置探索调试记录失败', exc_info=True)
 
     def set_user_action(self, action):
         if action == 'pause':
@@ -1593,7 +1610,7 @@ class ExplorationBot:
         self.nodes._event_intro_pending = old_nodes.event_context
         self.active = self.nodes
         self._resume_scan = True
-        logger.info('탐사 재개: 이전 입력 대상을 버리고 현재 화면부터 재판별합니다.')
+        logger.info('恢复探索: 丢弃之前的输入目标，从当前画面重新判断。')
 
     def get_stats(self):
         stats = getattr(self.active, 'stats', {})
@@ -1624,7 +1641,7 @@ class ExplorationBot:
 
     def _run(self):
         try:
-            logger.info('자동 탐사 반복 설정: 목표 완주 %d회, 패배 재도전=%s', self.target_clears, self.repeat_on_failure)
+            logger.info('自动探索重复设置: 目标通关 %d 次, 失败重试=%s', self.target_clears, self.repeat_on_failure)
             while True:
                 try:
                     if self.debug_recorder and not self._resume_scan:
@@ -1634,7 +1651,7 @@ class ExplorationBot:
                     self._restart_after_pause()
                     continue
                 status = result.get('status') if isinstance(result, dict) else None
-                logger.info('탐사 회차 결과: %d회차, 상태=%s, 사유=%s, 누적 완주=%d/%d',
+                logger.info('探索轮次结果: 第 %d 轮, 状态=%s, 原因=%s, 累计通关=%d/%d',
                             self.attempt, status, result.get('reason', '') if isinstance(result, dict) else '',
                             self.cleared_rounds, self.target_clears)
                 if status == 'round_failed':
@@ -1659,7 +1676,7 @@ class ExplorationBot:
                     self.recruitment.stop_event = self.nodes.stop_event = stop
                     self.active = self.recruitment
                     self._prepare_round()
-                    logger.info('탐사 미완주·패배 후 재도전 시작: %d회차 (완주 %d/%d회, 패배 %d회)',
+                    logger.info('探索未通关·失败后开始重试: 第 %d 轮 (通关 %d/%d 次, 失败 %d 次)',
                                 self.attempt, self.cleared_rounds, self.target_clears, self.failed_rounds)
                     continue
 
@@ -1684,7 +1701,7 @@ class ExplorationBot:
                     self.recruitment.stop_event = self.nodes.stop_event = stop
                     self.active = self.recruitment
                     self._prepare_round()
-                    logger.info('탐사 완주 후 다음 회차 시작: %d회차 (완주 %d/%d회, 패배 %d회)',
+                    logger.info('探索通关后开始下一轮: 第 %d 轮 (通关 %d/%d 次, 失败 %d 次)',
                                 self.attempt, self.cleared_rounds, self.target_clears, self.failed_rounds)
                     continue
 
@@ -1704,7 +1721,7 @@ class ExplorationBot:
                 self.active.stats.update(status='failed', reason=str(exc))
             if hasattr(self.active, '_record'):
                 self.active._record('failed')
-            logger.exception('자동 탐사 단계 전환 실패')
+            logger.exception('自动探索阶段切换失败')
             return dict(self.get_stats(), status='failed', reason=str(exc))
 
     def _run_stages(self):
@@ -1733,7 +1750,7 @@ class ExplorationBot:
                 self.nodes._verified_noncombat_node = state
                 self.nodes.current_node_kind = state
                 self.nodes.event_context = state == 'event'
-                logger.info('중간 탐사 화면 복구: 상징 이미지·버튼 배치 확인 (%s)', state)
+                logger.info('中间探索画面恢复: 确认标志图像·按钮布局 (%s)', state)
         if state == 'exploration_entry': state = None
         self._resume_scan = False
         if state is None:

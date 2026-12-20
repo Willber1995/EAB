@@ -833,6 +833,11 @@ class NodeObserver:
             if self.find(screen, 'event_advance') and not self.event_cards(screen):
                 return 'unknown_event_result'
             return 'event'
+        # 国服剧情对白页：没有韩/英版 skip 按钮（或“跳过”文字不同），只有底部中间的继续箭头。
+        # 复用已验证的 event_advance 下箭头标记，兼容不同背景尺寸的 CN 对白页。
+        if (self.find(screen, 'cn_story_advance') or self.find(screen, 'event_advance')
+                or self.find(screen, 'cn_story_skip')) and not self.event_cards(screen):
+            return 'cn_story'
         if self.find(screen, 'battle_start'): return 'battle_setup'
         if self.find(screen, 'enter_node'):
             return self.detail_state(screen) or 'node_detail'

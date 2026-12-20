@@ -2,6 +2,11 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
+> **本仓库是 [Willber1995](https://github.com/Willber1995) 维护的 macOS / 简体中文网页版 fork（上游：[pelierze/EAB](https://github.com/pelierze/EAB)）。**
+> - 界面已从 Tk 换成网页控制台：`./run_mac.sh` 后打开 <http://127.0.0.1:8765>；旧 Tk 界面仍可用 `./run_mac.sh --tk`。
+> - macOS Apple Silicon 离线安装包见 **Releases** 中的 `EAB-mac-v1.8.12-离线版.zip`，解压后按包内 `使用说明.txt` 运行。
+> - 简体中文文档见 [`docs/中文版说明.md`](docs/中文版说明.md)，网页版界面预览见 [`docs/网页版界面预览.png`](docs/网页版界面预览.png)。
+
 EAB is a Windows desktop tool that automates repetitive tasks in **Epic Seven**. It supports the STOVE PC client and Android emulators connected through ADB.
 
 Features include Secret Shop refreshes and purchases, Penguin purchases, Dimensional Exploration, and the Event tab (Artena's Idle Forge).

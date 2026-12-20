@@ -155,24 +155,24 @@ class SettingsUpdater:
                 try:
                     self.save_cache(config)
                 except Exception as exc:
-                    logger.info("원격 설정 캐시 저장에 실패했습니다: %s", exc)
+                    logger.info('保存远程配置缓存失败: %s', exc)
                 return config, "remote"
             except Exception as exc:
-                logger.info("원격 설정 업데이트를 사용할 수 없습니다: %s; %s", url, exc)
+                logger.info('无法使用远程配置更新: %s; %s', url, exc)
 
         cached_data = read_json(self.cache_path)
         if cached_data:
             try:
                 return validate_config(cached_data), "cache"
             except Exception as exc:
-                logger.info("캐시된 설정을 사용할 수 없습니다: %s", exc)
+                logger.info('无法使用缓存的配置: %s', exc)
 
         bundled_data = read_json(self.bundled_config_path)
         if bundled_data:
             try:
                 return validate_config(bundled_data), "bundled"
             except Exception as exc:
-                logger.info("내장 설정을 사용할 수 없습니다: %s", exc)
+                logger.info('无法使用内置配置: %s', exc)
 
         return None, "default"
 

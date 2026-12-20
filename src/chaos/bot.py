@@ -88,7 +88,7 @@ class KnightRecruitmentBot:
             self._clipped_edge_warned = True
             edge_labels = {'left': '왼쪽', 'right': '오른쪽', 'top': '위쪽', 'bottom': '아래쪽'}
             logger.warning(
-                '⚠️ 게임 화면 %s 가장자리가 검은색으로 잘려 캡처되었습니다. 게임 창이 모니터 화면 밖으로 벗어나 있거나 최소화되어 있으면 정상 동작하지 않습니다. 창 전체를 모니터 화면 안에 배치해 주세요.',
+                '⚠️ 游戏画面 %s 边缘被黑色裁切后捕获。如果游戏窗口超出显示器范围或已最小化，将无法正常运行。请将整个窗口置于显示器屏幕内。',
                 edge_labels.get(edge, edge),
             )
         elif not edge:
@@ -102,7 +102,7 @@ class KnightRecruitmentBot:
                 screen, phase=self.stats.get('phase'), state=state,
                 pending=getattr(self, '_story_skip_confirmation_pending', False), label=label)
         except Exception:
-            logger.warning('탐사 화면 이력 보관 실패', exc_info=True)
+            logger.warning('归档探索画面历史失败', exc_info=True)
 
     def _record(self, label):
         trace = getattr(self, 'debug_recorder', None)
@@ -118,7 +118,7 @@ class KnightRecruitmentBot:
 
     def _wait(self, phase, predicate):
         self.stats["phase"] = phase
-        logger.info("자동 탐사: %s", phase)
+        logger.info('自动探索: %s', phase)
         deadline = time.monotonic() + self.observer.config["timeout_seconds"]
         previous, count = None, 0
         while time.monotonic() < deadline:
@@ -165,7 +165,7 @@ class KnightRecruitmentBot:
         if trace:
             trace.event('input', stage=type(self).__name__, phase=self.stats.get('phase'),
                         bounds=bounds, point=[px, py])
-        logger.info("자동 탐사 입력: (%s, %s)", px, py)
+        logger.info('自动探索输入: (%s, %s)', px, py)
         if self.stop_event.wait(self.observer.config["poll_seconds"]):
             raise _Stopped()
 
@@ -251,13 +251,13 @@ class KnightRecruitmentBot:
                     settle()
                     menu = self._wait("속성 필터 열림 확인", menu_state)
                     if menu[0] != "open":
-                        logger.warning("필터 열림 변화 없음 — 현재 상태 재확인 (%d/3)", attempt)
+                        logger.warning('筛选器展开无变化 — 重新确认当前状态 (%d/3)', attempt)
                         continue
                 before = self._wait("속성 버튼 상태 확인", element_state)
                 if before[0] == "closed":
                     continue
                 if before[0] == "selected":
-                    logger.info("자동 탐사: 속성 선택 완료 확인 — 이미 선택되어 있어 입력 생략")
+                    logger.info('自动探索: 确认属性已选择 — 已选中，跳过输入')
                     return
                 fresh = self._element_state(self._capture())
                 if fresh != before:
@@ -270,9 +270,9 @@ class KnightRecruitmentBot:
                     _, ox, oy, ow, oh = before
                     if abs(x+w/2-ox-ow/2) < 10 and abs(y+h/2-oy-oh/2) < 10:
                         return
-                logger.warning("속성 버튼 선택 변화 미확인 — 현재 상태 재확인 (%d/3)", attempt)
+                logger.warning('未确认属性按钮选择变化 — 重新确认当前状态 (%d/3)', attempt)
             except RecognitionTimeout:
-                logger.warning("필터/속성 상태 확인 지연 — 현재 상태 재확인 (%d/3)", attempt)
+                logger.warning('筛选器/属性状态确认延迟 — 重新确认当前状态 (%d/3)', attempt)
         raise RecognitionTimeout("필터/속성 선택을 3회 확인하지 못했습니다 — 추가 입력 없이 중지합니다.")
 
     def _recruit(self, screen):
@@ -331,7 +331,7 @@ class KnightRecruitmentBot:
             if self._current_completed(fresh) or self._recruit(fresh) != state[1:]:
                 continue
             retries += 1
-            logger.warning("%s 영입 완료 미확인 — 같은 영웅 선택 및 활성 버튼 확인 후 재입력 (%d/2)",
+            logger.warning('%s 未确认招募完成 — 确认选中同一英雄且按钮可用后再输入 (%d/2)',
                            self.hero_name, retries)
             self._tap(state[1:])
             sent_at = time.monotonic()
@@ -373,12 +373,12 @@ class KnightRecruitmentBot:
         except PartyCostExceededError as exc:
             self.stats.update(status="failed", phase="영웅 소지/코스트 오류", reason=str(exc))
             self._record("hero_missing_or_cost_exceeded")
-            logger.error("영웅 영입 실패: %s", exc)
+            logger.error('英雄招募失败: %s', exc)
         except Exception as exc:
             self.stats.update(status="failed", reason=str(exc))
             self._record("failed")
-            logger.exception("자동 탐사 중지: %s", exc)
-        logger.info("자동 탐사 결과: %s, %s", self.stats["status"], self.stats["reason"])
+            logger.exception('自动探索停止: %s', exc)
+        logger.info('自动探索结果: %s, %s', self.stats["status"], self.stats["reason"])
         return self.get_stats()
 
 
@@ -456,7 +456,7 @@ class PartyRecruitmentBot(KnightRecruitmentBot):
     def _wait_recruit_action(self):
         """Wait for active recruit button or detect cost overflow."""
         self.stats["phase"] = f"{self.hero_name} 선택 및 영입 버튼 확인"
-        logger.info("자동 탐사: %s", self.stats["phase"])
+        logger.info('自动探索: %s', self.stats["phase"])
         timeout = self.observer.config.get("timeout_seconds", 30)
         poll = self.observer.config.get("poll_seconds", 0.3)
         deadline = time.monotonic() + timeout
@@ -475,13 +475,13 @@ class PartyRecruitmentBot(KnightRecruitmentBot):
                 previous_button = recruit_btn
                 disabled_count = 0
                 if active_count >= self.observer.config.get('stable_frames', 2):
-                    logger.info("자동 탐사: %s 카드 금색 선택 테두리 및 영입 버튼 확인 완료", self.hero_name)
+                    logger.info('自动探索: 已确认 %s 卡片的金色选中边框及招募按钮', self.hero_name)
                     return ("active", recruit_btn)
             elif self._selected_portrait(screen):
                 active_count, previous_button = 0, None
                 disabled_count += 1
                 if disabled_count >= max_disabled_checks:
-                    logger.warning("영웅 '%s' 선택 확인되었으나 영입 버튼 비활성화 (파티 코스트 초과 감지)", self.hero_name)
+                    logger.warning("已确认选择英雄 '%s'，但招募按钮不可用 (检测到超出队伍COST)", self.hero_name)
                     return ("cost_exceeded", None)
             else:
                 disabled_count = 0
@@ -500,7 +500,7 @@ class PartyRecruitmentBot(KnightRecruitmentBot):
 
         if self.auto_fallback and fallback and fallback["id"] != old_id:
             logger.warning(
-                "파티 코스트 초과: '%s' 영입 불가 -> 대체 영웅 '%s'(으)로 자동 전환합니다.",
+                "超出队伍COST: 无法招募 '%s' -> 自动切换为替补英雄 '%s'。",
                 old_name, fallback["name"]
             )
             self.stats["phase"] = f"{old_name} 코스트 초과 -> {fallback['name']} 대체 영입"
@@ -526,14 +526,14 @@ class PartyRecruitmentBot(KnightRecruitmentBot):
         self._record("before_scroll")
         if not self.adb.swipe(*start, *end, duration=config.get("duration_ms", 350), delay=0):
             raise RuntimeError("영웅 목록 스크롤 입력 실패 — 중지합니다.")
-        logger.info("자동 탐사: %s 목록 %s 탐색", self.hero_name, "왼쪽" if reverse else "오른쪽")
+        logger.info('自动探索: %s 列表，探索 %s', self.hero_name, "左侧" if reverse else "右侧")
         if self.stop_event.wait(config.get("settle_seconds", 0.5)):
             raise _Stopped()
 
     def _wait_hero_portrait(self):
         """Search stable list pages before treating a hero as unavailable."""
         self.stats["phase"] = f"{self.hero_name} 찾기 (가로 목록 탐색)"
-        logger.info("자동 탐사: %s", self.stats["phase"])
+        logger.info('自动探索: %s', self.stats["phase"])
         config = self.observer.config
         deadline = time.monotonic() + config.get("timeout_seconds", 30)
         poll = config.get("poll_seconds", 0.3)
@@ -579,7 +579,7 @@ class PartyRecruitmentBot(KnightRecruitmentBot):
 
         if self.auto_fallback and fallback and fallback["id"] != old_id:
             logger.warning(
-                "%s -> 대체 영웅 '%s'(으)로 자동 전환합니다.",
+                "%s -> 自动切换为替补英雄 '%s'。",
                 notice, fallback["name"]
             )
             self.stats["phase"] = f"{old_name} 미노출 -> {fallback['name']} 대체 영입"

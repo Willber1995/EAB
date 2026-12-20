@@ -492,7 +492,10 @@
         70,
         950,
         535
-      ]
+      ],
+      "threshold": 0.8,
+      "cn_note": "CN client: unselected score 0.876/err 0.076, selected 0.839/err 0.098; threshold 0.80, color error 0.12",
+      "max_color_error": 0.12
     },
     "savior_adin_selected": {
       "file": "raw/thief_Savior_Adin_selected.png",

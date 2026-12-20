@@ -60,7 +60,7 @@ def read_image(path: str, flags: int = cv2.IMREAD_COLOR):
             return None
         return cv2.imdecode(data, flags)
     except Exception as e:
-        logger.error(f"이미지 파일 읽기 중 오류: {path} - {e}")
+        logger.error(f'读取图像文件时出错: {path} - {e}')
         return None
 
 
@@ -213,11 +213,11 @@ class ImageMatcher:
             template = self._read_template(template_img_path)
             
             if screen is None:
-                logger.error(f"스크린샷 이미지를 불러올 수 없음: {screen_img_path}")
+                logger.error(f'无法加载截图图像: {screen_img_path}')
                 return None
             
             if template is None:
-                logger.error(f"템플릿 이미지를 불러올 수 없음: {template_img_path}")
+                logger.error(f'无法加载模板图像: {template_img_path}')
                 return None
             
             # 템플릿 매칭
@@ -232,14 +232,14 @@ class ImageMatcher:
                 h, w = template.shape[:2]
                 x, y = max_loc
                 
-                logger.debug(f"이미지 발견: {template_img_path} at ({x}, {y}) - 유사도: {max_val:.2f}")
+                logger.debug(f'发现图像: {template_img_path} at ({x}, {y}) - 相似度: {max_val:.2f}')
                 return (x, y, w, h)
             else:
-                logger.debug(f"이미지 미발견: {template_img_path} - 최대 유사도: {max_val:.2f}")
+                logger.debug(f'未发现图像: {template_img_path} - 最大相似度: {max_val:.2f}')
                 return None
                 
         except Exception as e:
-            logger.error(f"이미지 매칭 중 오류: {e}")
+            logger.error(f'图像匹配时出错: {e}')
             return None
     
     @debug_timed('recognition')
@@ -262,7 +262,7 @@ class ImageMatcher:
             template = self._read_template(template_img_path)
             
             if screen is None or template is None:
-                logger.error("이미지를 불러올 수 없음")
+                logger.error('无法加载图像')
                 return []
             
             # 템플릿 매칭
@@ -285,11 +285,11 @@ class ImageMatcher:
             # 중복 제거 (비최대 억제)
             matches = self._non_max_suppression(matches, 0.3)
             
-            logger.debug(f"이미지 발견 개수: {len(matches)}")
+            logger.debug(f'发现图像数量: {len(matches)}')
             return matches
             
         except Exception as e:
-            logger.error(f"이미지 매칭 중 오류: {e}")
+            logger.error(f'图像匹配时出错: {e}')
             return []
     
     @debug_timed('recognition')
@@ -319,7 +319,7 @@ class ImageMatcher:
             return float(max_val)
             
         except Exception as e:
-            logger.error(f"유사도 계산 중 오류: {e}")
+            logger.error(f'计算相似度时出错: {e}')
             return 0.0
     
     @debug_timed('recognition')
@@ -364,7 +364,7 @@ class ImageMatcher:
                 return float(max_val)
             
         except Exception as e:
-            logger.error(f"위치별 유사도 계산 중 오류: {e}")
+            logger.error(f'按位置计算相似度时出错: {e}')
             return 0.0
     
     def _non_max_suppression(self, boxes: List[Tuple[int, int, int, int]], 

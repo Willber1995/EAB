@@ -11,7 +11,7 @@ EVENT_STATES = {'event_hero_menu', 'hero_departure', 'event_intro', 'event', 'un
                 'event_loot_consume', 'event_warning', 'unclaimed_reward', 'battle_unclaimed_reward',
                 'rank_reward', 'rank_menu', 'rank_result', 'event_loot_popup',
                 'loot', 'recruit_reward', 'levelup', 'victory', 'story',
-                'story_confirm', 'battle_setup', 'battle', 'battle_rank_complete'}
+                'cn_story', 'story_confirm', 'battle_setup', 'battle', 'battle_rank_complete'}
 
 
 def run_event_flow(bot):
@@ -28,7 +28,7 @@ def run_event_flow(bot):
         state = bot._state('이벤트 현재 화면 재판별', EVENT_STATES | TERMINALS | {'map'})
         bot.stats['event_step'] = step
         bot.stats['phase'] = '이벤트: ' + state
-        logger.info('이벤트 흐름 %d: %s', step, state)
+        logger.info('事件流程 %d: %s', step, state)
         if state == 'map':
             bot.stats['nodes'] = starting_nodes + 1
             bot.event_context = False
@@ -36,7 +36,7 @@ def run_event_flow(bot):
             bot.pending_event_id = None
             bot.rejected_event_choices.clear()
             bot._last_event_choice_bounds = None
-            logger.info('이벤트 완료: 지도 복귀 확인')
+            logger.info('事件完成: 确认返回地图')
             return state
         if state in TERMINALS:
             return state

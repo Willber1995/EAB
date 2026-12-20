@@ -1,7 +1,7 @@
 """Display branding and stable identifiers for existing update clients."""
 from pathlib import Path
 
-APP_DISPLAY_NAME = "Epic7 Assist Bot"
+APP_DISPLAY_NAME = "第七史诗助手"
 APP_SHORT_NAME = "EAB"
 APP_WINDOW_TITLE = f"{APP_DISPLAY_NAME} ({APP_SHORT_NAME})"
 
@@ -13,6 +13,8 @@ UPDATE_PACKAGE_NAME = "EAB"
 APP_EXECUTABLE = UPDATE_PACKAGE_NAME + ".exe"
 UPDATER_EXECUTABLE = "EAB-Updater.exe"
 RELEASE_REPOSITORY = "pelierze/EAB"
+# 离线分发包：禁止检查 GitHub 更新、下载更新包和远程配置同步，仅使用包内配置。
+UPDATES_ENABLED = False
 SUPPORTED_RELEASE_REPOSITORIES = (RELEASE_REPOSITORY,)
 
 SUPPORTED_PACKAGE_NAMES = (UPDATE_PACKAGE_NAME, LEGACY_PACKAGE_NAME)
@@ -40,7 +42,5 @@ def resolve_updater_executable(directory):
 
 
 def resolve_window_title(title):
-    # Remote/cached settings from older releases must not restore old branding.
-    if not title or title == "에픽세븐 비밀상점 자동화":
-        return APP_WINDOW_TITLE
-    return title
+    # 简体中文版固定使用中文标题，避免远端/缓存配置把标题改回旧品牌。
+    return APP_WINDOW_TITLE

@@ -36,28 +36,33 @@ class ADBController:
         project_root = get_resource_root()
         adb_path = project_root / "tools" / "adb" / "adb.exe"
         
+        import shutil
         if adb_path.exists():
             self.adb_path = str(adb_path)
-            logger.info(f"프로젝트 내부 ADB 사용: {self.adb_path}")
+            logger.info(f'使用项目内置 ADB: {self.adb_path}')
+        elif sys.platform != "win32":
+            # macOS/Linux: never fetch the Windows platform-tools zip; use system adb.
+            self.adb_path = shutil.which("adb") or "adb"
+            logger.info(f'使用系统 ADB: {self.adb_path}')
         else:
             # ADB가 없으면 자동 다운로드
-            logger.warning("ADB를 찾을 수 없습니다. 자동으로 다운로드합니다...")
+            logger.warning('未找到 ADB。将自动下载...')
             if self._download_adb(project_root):
                 self.adb_path = str(adb_path)
-                logger.info(f"ADB 다운로드 완료: {self.adb_path}")
+                logger.info(f'ADB 下载完成: {self.adb_path}')
             else:
                 # 실패 시 시스템 PATH의 ADB 사용 시도
                 self.adb_path = "adb"
-                logger.warning("ADB 다운로드 실패. 시스템 PATH의 ADB를 사용합니다.")
+                logger.warning('ADB 下载失败。将使用系统 PATH 中的 ADB。')
 
     def set_input_profile(self, profile: Optional[str]) -> None:
         """입력 호환성 프로필 설정."""
         normalized = (profile or "default").strip().lower()
         if normalized not in {"default", "mumu"}:
-            logger.warning("알 수 없는 입력 프로필 '%s' - 기본 프로필을 사용합니다.", profile)
+            logger.warning("未知输入配置 '%s' - 使用默认配置。", profile)
             normalized = "default"
         self.input_profile = normalized
-        logger.info("ADB 입력 프로필 설정: %s", self.input_profile)
+        logger.info('ADB 输入配置已设置: %s', self.input_profile)
     
     def _run_adb(self, args: list[str], text: bool = False, *, timeout: Optional[float] = None) -> subprocess.CompletedProcess:
         """Run adb without flashing a console window on Windows."""
@@ -166,17 +171,17 @@ class ADBController:
             url = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip"
             zip_path = project_root / "platform-tools.zip"
             
-            logger.info(f"다운로드 중: {url}")
+            logger.info(f'下载中: {url}')
             urllib.request.urlretrieve(url, zip_path)
-            logger.info("다운로드 완료!")
+            logger.info('下载完成！')
             
             # 압축 해제
-            logger.info("압축 해제 중...")
+            logger.info('正在解压...')
             with zipfile.ZipFile(zip_path, 'r') as zip_ref:
                 zip_ref.extractall(project_root)
             
             # 필요한 파일만 복사
-            logger.info("파일 복사 중...")
+            logger.info('正在复制文件...')
             platform_tools_dir = project_root / "platform-tools"
             
             for file in platform_tools_dir.glob("*"):
@@ -187,11 +192,11 @@ class ADBController:
             zip_path.unlink()
             shutil.rmtree(platform_tools_dir)
             
-            logger.info("✅ ADB 설치 완료!")
+            logger.info('✅ ADB 安装完成！')
             return True
             
         except Exception as e:
-            logger.error(f"ADB 다운로드 중 오류: {e}")
+            logger.error(f'ADB 下载时出错: {e}')
             return False
         
     def connect(self, ip: str = "127.0.0.1", port: int = 5555) -> bool:
@@ -211,13 +216,13 @@ class ADBController:
             output = f"{result.stdout}\n{result.stderr}".lower()
             if "connected" in output or "already connected" in output:
                 self.device_id = f"{ip}:{port}"
-                logger.info(f"ADB 연결 성공: {self.device_id}")
+                logger.info(f'ADB 连接成功: {self.device_id}')
                 return True
             else:
-                logger.error(f"ADB 연결 실패: {result.stdout}")
+                logger.error(f'ADB 连接失败: {result.stdout}')
                 return False
         except Exception as e:
-            logger.error(f"ADB 연결 중 오류: {e}")
+            logger.error(f'ADB 连接时出错: {e}')
             return False
 
     def connect_device(self, device_id: str) -> bool:
@@ -312,7 +317,7 @@ class ADBController:
 
             return sorted(unique_devices.values(), key=self._device_preference_key)
         except Exception as e:
-            logger.error(f"디바이스 목록 조회 중 오류: {e}")
+            logger.error(f'查询设备列表时出错: {e}')
             return []
     
     def tap(self, x: int, y: int, delay: float = 0.5) -> bool:
@@ -330,13 +335,13 @@ class ADBController:
         try:
             result = self._run_adb(["-s", self.device_id, "shell", "input", "tap", str(x), str(y)])
             if result.returncode != 0:
-                logger.error(f"터치 실행 실패: {self._format_completed_output(result)}")
+                logger.error(f'触摸执行失败: {self._format_completed_output(result)}')
                 return False
-            logger.debug(f"터치: ({x}, {y})")
+            logger.debug(f'触摸: ({x}, {y})')
             time.sleep(delay)
             return True
         except Exception as e:
-            logger.error(f"터치 실행 중 오류: {e}")
+            logger.error(f'触摸执行时出错: {e}')
             return False
     
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration: int = 300, delay: float = 0.5) -> bool:
@@ -363,7 +368,7 @@ class ADBController:
 
             if success:
                 logger.debug(
-                    "스와이프(%s): (%s, %s) -> (%s, %s), duration=%s",
+                    '滑动(%s): (%s, %s) -> (%s, %s), duration=%s',
                     self.input_profile,
                     x1,
                     y1,
@@ -374,10 +379,10 @@ class ADBController:
                 time.sleep(delay)
                 return True
 
-            logger.error(f"스와이프 실행 실패: {last_output}")
+            logger.error(f'滑动执行失败: {last_output}')
             return False
         except Exception as e:
-            logger.error(f"스와이프 실행 중 오류: {e}")
+            logger.error(f'滑动执行时出错: {e}')
             return False
 
     def _swipe_standard(self, x1: int, y1: int, x2: int, y2: int, duration: int) -> tuple[bool, str]:
@@ -446,7 +451,7 @@ class ADBController:
         if success:
             return True, output
 
-        logger.warning("MuMu 기본 스와이프가 실패해 루트 명령으로 재시도합니다: %s", output)
+        logger.warning('MuMu 默认滑动失败，改用 root 命令重试: %s', output)
         return self._run_swipe_command_list(
             self._build_root_swipe_commands(x1, y1, x2, y2, duration)
         )
@@ -499,10 +504,10 @@ class ADBController:
             result = self._run_adb(["-s", self.device_id, "exec-out", "screencap", "-p"])
             if result.returncode == 0 and isinstance(result.stdout, bytes) and result.stdout.startswith(b"\x89PNG"):
                 save_file.write_bytes(result.stdout)
-                logger.debug(f"스크린샷 저장: {save_path}")
+                logger.debug(f'保存截图: {save_path}')
                 return True
 
-            logger.debug(f"exec-out 스크린샷 실패, pull 방식 재시도: {self._format_completed_output(result)}")
+            logger.debug(f'exec-out 截图失败，改用 pull 方式重试: {self._format_completed_output(result)}')
 
             # 디바이스에서 스크린샷 촬영 후 pull fallback
             screenshot_path = "/sdcard/screenshot.png"
@@ -512,13 +517,13 @@ class ADBController:
             result = self._run_adb(["-s", self.device_id, "pull", screenshot_path, save_path], text=True)
             
             if "pulled" in result.stdout.lower() or result.returncode == 0:
-                logger.debug(f"스크린샷 저장: {save_path}")
+                logger.debug(f'保存截图: {save_path}')
                 return True
             else:
-                logger.error(f"스크린샷 저장 실패: {result.stdout}")
+                logger.error(f'保存截图失败: {result.stdout}')
                 return False
         except Exception as e:
-            logger.error(f"스크린샷 촬영 중 오류: {e}")
+            logger.error(f'截图时出错: {e}')
             return False
     
     def get_screen_size(self) -> Tuple[int, int]:
@@ -538,7 +543,7 @@ class ADBController:
             )
             if result.returncode == 0 and match:
                 width, height = map(int, match.groups())
-                logger.info("화면 입력 크기: %sx%s", width, height)
+                logger.info('画面输入尺寸: %sx%s', width, height)
                 return width, height
 
             result = self._run_adb(["-s", self.device_id, "shell", "wm", "size"], text=True)
@@ -547,10 +552,10 @@ class ADBController:
             size_str = result.stdout.strip().split(': ')[-1]
             width, height = map(int, size_str.split('x'))
             
-            logger.info(f"화면 크기: {width}x{height}")
+            logger.info(f'画面尺寸: {width}x{height}')
             return width, height
         except Exception as e:
-            logger.error(f"화면 크기 조회 중 오류: {e}")
+            logger.error(f'查询画面尺寸时出错: {e}')
             return 1920, 1080  # 기본값
     
     def disconnect(self) -> bool:
@@ -564,14 +569,14 @@ class ADBController:
             if self.device_id:
                 if self._is_network_device_id(self.device_id):
                     result = self._run_adb(["disconnect", self.device_id], text=True)
-                    logger.info(f"디바이스 연결 해제: {self.device_id}")
+                    logger.info(f'断开设备连接: {self.device_id}')
                     logger.debug(result.stdout)
                 else:
-                    logger.info("ADB 장치 선택 해제: %s", self.device_id)
+                    logger.info('已取消选择 ADB 设备: %s', self.device_id)
                 self.device_id = None
             return True
         except Exception as e:
-            logger.error(f"연결 해제 중 오류: {e}")
+            logger.error(f'断开连接时出错: {e}')
             return False
     
     def kill_server(self) -> bool:
@@ -583,10 +588,10 @@ class ADBController:
         """
         try:
             result = self._run_adb(["kill-server"], text=True)
-            logger.info("ADB 서버 종료됨")
+            logger.info('ADB 服务器已关闭')
             if result.stdout:
                 logger.debug(result.stdout)
             return True
         except Exception as e:
-            logger.error(f"ADB 서버 종료 중 오류: {e}")
+            logger.error(f'关闭 ADB 服务器时出错: {e}')
             return False

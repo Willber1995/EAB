@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict
@@ -11,7 +12,10 @@ from typing import Any, Dict
 
 def get_session_settings_path() -> Path:
     """Return persistent per-user session settings path under LOCALAPPDATA."""
-    base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
     return base / "SecretShopBot-E7" / "session-settings.json"
 
 

@@ -6,20 +6,32 @@ from enum import Enum
 from typing import Optional, List, Dict, Any
 import logging
 
+import sys
+
 try:
-    from backend.capture.win32 import Win32CaptureBackend
-    from backend.input.win32 import Win32InputBackend
     from backend.capture.adb import AdbCaptureBackend
     from backend.input.adb import AdbInputBackend
-    from finder.window_finder import WindowFinder, WindowInfo
     from core.device import UnifiedDevice
 except ImportError:
-    from .capture.win32 import Win32CaptureBackend
-    from .input.win32 import Win32InputBackend
     from .capture.adb import AdbCaptureBackend
     from .input.adb import AdbInputBackend
-    from ..finder.window_finder import WindowFinder, WindowInfo
     from ..core.device import UnifiedDevice
+
+# Win32 (STOVE PC client) backends only exist on Windows; macOS/Linux use ADB.
+if sys.platform == "win32":
+    try:
+        from backend.capture.win32 import Win32CaptureBackend
+        from backend.input.win32 import Win32InputBackend
+        from finder.window_finder import WindowFinder, WindowInfo
+    except ImportError:
+        from .capture.win32 import Win32CaptureBackend
+        from .input.win32 import Win32InputBackend
+        from ..finder.window_finder import WindowFinder, WindowInfo
+else:
+    Win32CaptureBackend = None
+    Win32InputBackend = None
+    WindowFinder = None
+    WindowInfo = None
 
 logger = logging.getLogger(__name__)
 

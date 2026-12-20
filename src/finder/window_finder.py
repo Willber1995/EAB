@@ -12,24 +12,32 @@ import logging
 logger = logging.getLogger(__name__)
 
 # Windows API Types and Constants
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
+import sys as _sys
+_IS_WINDOWS = _sys.platform == "win32"
 
-WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+if _IS_WINDOWS:
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+else:
+    user32 = None
+    kernel32 = None
+    WNDENUMPROC = None
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 # Enable DPI awareness if possible so coordinates match exact physical pixels
-try:
-    # Per-Monitor V2 DPI awareness (Windows 10 1703+)
-    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-except Exception:
+if _IS_WINDOWS:
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        # Per-Monitor V2 DPI awareness (Windows 10 1703+)
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:
         try:
-            ctypes.windll.user32.SetProcessDPIAware()
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
         except Exception:
-            pass
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
 
 
 @dataclass

@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 class LogSplitView(ttk.Frame):
     def __init__(self, parent, settings_path, session_id):
-        super().__init__(parent)
+        super().__init__(parent, style="App.TFrame")
         self.settings_path = Path(settings_path)
         self.session_id = session_id
         saved = self._read().get(session_id, {})
@@ -55,7 +55,7 @@ class LogSplitView(ttk.Frame):
             temporary.write_text(json.dumps(values, ensure_ascii=False, indent=2), encoding='utf-8')
             temporary.replace(self.settings_path)
         except OSError:
-            logger.exception('로그 영역 크기 저장 실패')
+            logger.exception('保存日志区域大小失败')
 
     def _resize(self, _event=None):
         if not self._dragging and self._pending_resize is None:

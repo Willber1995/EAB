@@ -96,23 +96,23 @@ class PenguinBot:
 
     def run(self) -> Dict:
         self.stats["start_time"] = time.time()
-        logger.info("펭귄런을 시작합니다. 목표 사이클: %s회", self.cycle_count)
+        logger.info('开始企鹅跑。目标周期: %s 次', self.cycle_count)
 
         for cycle_index in range(1, self.cycle_count + 1):
             if not self._wait_if_paused():
                 return self._finish_stats()
             if self.user_action == "stop":
-                logger.info("사용자 요청으로 펭귄런을 중지합니다.")
+                logger.info('根据用户请求停止企鹅跑。')
                 return self._finish_stats()
 
-            logger.info("펭귄런 사이클 %s/%s", cycle_index, self.cycle_count)
+            logger.info('企鹅跑周期 %s/%s', cycle_index, self.cycle_count)
             if not self._run_single_cycle_with_retry(cycle_index):
-                logger.error("펭귄런 사이클 %s에서 재시도 후에도 진행하지 못해 중지합니다.", cycle_index)
+                logger.error('企鹅跑周期 %s 中重试后仍无法推进，已停止。', cycle_index)
                 self.stats.update(status='failed', reason=f'펭귄런 {cycle_index}회차 진행 실패')
                 return self._finish_stats()
             self.stats["cycles_completed"] = cycle_index
 
-        logger.info("펭귄런을 완료했습니다.")
+        logger.info('企鹅跑已完成。')
         return self._finish_stats()
 
     def _run_single_cycle_with_retry(self, cycle_index: int) -> bool:
@@ -125,7 +125,7 @@ class PenguinBot:
                 return True
             if attempt < self.CYCLE_RETRY_COUNT:
                 logger.warning(
-                    "펭귄런 사이클 %s에서 이미지를 놓쳐 %s/%s회 재시도합니다.",
+                    '企鹅跑周期 %s 中错过图像，重试 %s/%s 次。',
                     cycle_index,
                     attempt,
                     self.CYCLE_RETRY_COUNT,
@@ -142,7 +142,7 @@ class PenguinBot:
             attempts=self.SCREEN_RETRY_COUNT,
         )
         if not egg_match:
-            logger.warning("지정한 X축 범위(42~344) 안에서 펭귄 알을 찾지 못했습니다.")
+            logger.warning('在指定的 X 轴范围(42~344)内未找到企鹅蛋。')
             return False
 
         buy_match = self._retry_match(
@@ -152,7 +152,7 @@ class PenguinBot:
             attempts=self.SCREEN_RETRY_COUNT,
         )
         if not buy_match:
-            logger.warning("펭귄이 있는 칸 아래의 구매 버튼을 찾지 못했습니다.")
+            logger.warning('未找到企鹅所在格子下方的购买按钮。')
             return False
 
         if not self._tap_box(buy_match, "펭귄 구매 버튼"):
@@ -163,18 +163,18 @@ class PenguinBot:
 
         popup_screen = self._capture_purchase_popup()
         if popup_screen is None:
-            logger.warning("구매 팝업을 확인하지 못했습니다.")
+            logger.warning('未能确认购买弹窗。')
             return False
 
         if not self._has_popup_fifty_check(popup_screen):
-            logger.info("50 / 50 상태가 아니라 최대 버튼을 누릅니다.")
+            logger.info('并非 50 / 50 状态，将点击最大按钮。')
             max_match = self._find_popup_max_button(popup_screen)
             if max_match is None:
                 popup_screen = self._capture_purchase_popup()
                 if popup_screen is not None:
                     max_match = self._find_popup_max_button(popup_screen)
             if max_match is None:
-                logger.warning("최대 버튼을 찾지 못했습니다.")
+                logger.warning('未找到最大按钮。')
                 return False
             if not self._tap_box(max_match, "최대 버튼"):
                 return False
@@ -182,7 +182,7 @@ class PenguinBot:
                 return False
             popup_screen = self._capture_purchase_popup(require_maximum=True)
             if popup_screen is None:
-                logger.warning("최대 버튼을 누른 뒤 구매 팝업을 다시 확인하지 못했습니다.")
+                logger.warning('点击最大按钮后未能重新确认购买弹窗。')
                 return False
 
         final_buy_match = self._find_popup_final_buy_button(popup_screen)
@@ -191,7 +191,7 @@ class PenguinBot:
             if popup_screen is not None:
                 final_buy_match = self._find_popup_final_buy_button(popup_screen)
         if final_buy_match is None:
-            logger.warning("팝업 안에서 최종 구매 버튼을 찾지 못했습니다.")
+            logger.warning('在弹窗中未找到最终购买按钮。')
             return False
         if not self._tap_box(final_buy_match, "최종 구매 버튼"):
             return False
@@ -200,7 +200,7 @@ class PenguinBot:
 
         result_screen = self._capture_result_popup()
         if result_screen is None:
-            logger.warning("구매 완료 팝업을 확인하지 못했습니다.")
+            logger.warning('未能确认购买完成弹窗。')
             return False
 
         close_match = self._find_best_match(result_screen, self.CLOSE_IMAGE, self.thresholds["close"])
@@ -209,7 +209,7 @@ class PenguinBot:
             if result_screen is not None:
                 close_match = self._find_best_match(result_screen, self.CLOSE_IMAGE, self.thresholds["close"])
         if close_match is None:
-            logger.warning("구매 완료 팝업의 아래 화살표를 찾지 못했습니다.")
+            logger.warning('未找到购买完成弹窗的下箭头。')
             return False
         if not self._tap_box(close_match, "구매 완료 팝업 닫기"):
             return False
@@ -226,7 +226,7 @@ class PenguinBot:
                     and (not require_maximum or self._has_popup_fifty_check(screen))):
                 return screen
             if attempt < self.POPUP_RETRY_COUNT:
-                logger.warning("구매 팝업 요소를 찾지 못해 %s/%s회 재확인합니다.", attempt, self.POPUP_RETRY_COUNT)
+                logger.warning('未找到购买弹窗元素，重新确认 %s/%s 次。', attempt, self.POPUP_RETRY_COUNT)
                 if not self._sleep_with_stop(self.RETRY_INTERVAL):
                     return None
         return None
@@ -239,7 +239,7 @@ class PenguinBot:
             if self._find_best_match(screen, self.CLOSE_IMAGE, self.thresholds["close"]) is not None:
                 return screen
             if attempt < self.RESULT_RETRY_COUNT:
-                logger.warning("구매 완료 팝업을 찾지 못해 %s/%s회 재확인합니다.", attempt, self.RESULT_RETRY_COUNT)
+                logger.warning('未找到购买完成弹窗，重新确认 %s/%s 次。', attempt, self.RESULT_RETRY_COUNT)
                 if not self._sleep_with_stop(self.RETRY_INTERVAL):
                     return None
         return None
@@ -259,7 +259,7 @@ class PenguinBot:
             if match is not None:
                 return match
             if attempt < attempts:
-                logger.warning("%s을(를) 찾지 못해 %s/%s회 재확인합니다.", label, attempt, attempts)
+                logger.warning('未找到 %s，重新确认 %s/%s 次。', label, attempt, attempts)
                 if not self._sleep_with_stop(self.RETRY_INTERVAL):
                     return None
         return None
@@ -267,7 +267,7 @@ class PenguinBot:
     def _capture_screen(self, context: str) -> bool:
         if self.adb.screenshot(str(self.screenshot_path)):
             return True
-        logger.error("스크린샷 촬영 실패: %s", context)
+        logger.error('截图失败: %s', context)
         return False
 
     def _capture_screen_image(self, context: str, attempts: int = 1) -> Optional[np.ndarray]:
@@ -278,9 +278,9 @@ class PenguinBot:
                 screen = read_image(str(self.screenshot_path), cv2.IMREAD_COLOR)
                 if screen is not None:
                     return screen
-                logger.warning("%s 스크린샷을 읽지 못했습니다. (%s/%s)", context, attempt, attempts)
+                logger.warning('%s 读取截图失败。(%s/%s)', context, attempt, attempts)
             elif attempt < attempts:
-                logger.warning("%s 스크린샷 촬영을 재시도합니다. (%s/%s)", context, attempt, attempts)
+                logger.warning('%s 重新尝试截图。(%s/%s)', context, attempt, attempts)
             if attempt < attempts and not self._sleep_with_stop(self.RETRY_INTERVAL):
                 return None
         return None
@@ -305,7 +305,7 @@ class PenguinBot:
                     best_score = score
                     best_match = match
         if best_match is not None:
-            logger.info("펭귄 알 발견: %s (유사도 %.3f)", best_match, best_score)
+            logger.info('发现企鹅蛋: %s (相似度 %.3f)', best_match, best_score)
         return best_match
 
     def _find_buy_button_for_egg(
@@ -326,7 +326,7 @@ class PenguinBot:
         best = self._find_in_roi(screen, roi, self.STIGMA_IMAGE,
                                  self.thresholds["buy_button"], scales=self.STIGMA_MATCH_SCALES)
         if best is not None:
-            logger.info("펭귄 칸의 스티그마 구매 버튼 발견: %s", best)
+            logger.info('发现企鹅格中的 Stigma 购买按钮: %s', best)
         return best
 
     def _has_popup_fifty_check(self, screen: np.ndarray) -> bool:
@@ -423,7 +423,7 @@ class PenguinBot:
         _, max_val, _, max_loc = cv2.minMaxLoc(result)
         if max_val < threshold:
             if self.debug_mode:
-                logger.debug("%s 매칭 실패: 최대 유사도 %.3f", image_name, max_val)
+                logger.debug('%s 匹配失败：最大相似度 %.3f', image_name, max_val)
             return None
 
         height, width = template.shape[:2]
@@ -468,7 +468,7 @@ class PenguinBot:
         path = self.resource_dir / self.ASSET_DIR / image_name
         template = self._image_matcher.load_template(path)
         if template is None:
-            logger.error("템플릿 이미지를 불러오지 못했습니다: %s", path)
+            logger.error('加载模板图像失败: %s', path)
             return None
         if scale != 1.0:
             if template.shape[2] == 4:
@@ -514,7 +514,7 @@ class PenguinBot:
         x, y, width, height = box
         center_x = x + (width // 2)
         center_y = y + (height // 2)
-        logger.info("%s 클릭: (%s, %s)", label, center_x, center_y)
+        logger.info('%s 点击: (%s, %s)', label, center_x, center_y)
         return self.adb.tap(center_x, center_y, delay=0.3)
 
     def _boxes_overlap(
@@ -556,15 +556,15 @@ class PenguinBot:
     def set_user_action(self, action: str):
         if action == "pause":
             self.paused = True
-            logger.info("사용자 요청으로 펭귄런을 일시정지합니다.")
+            logger.info('根据用户请求暂停企鹅跑。')
         elif action == "resume":
             self.paused = False
             self.user_action = None
-            logger.info("사용자 요청으로 펭귄런을 재개합니다.")
+            logger.info('根据用户请求继续企鹅跑。')
         elif action == "stop":
             self.user_action = "stop"
             self.paused = False
-            logger.info("사용자 요청으로 펭귄런을 중지합니다.")
+            logger.info('根据用户请求停止企鹅跑。')
 
     def get_stats(self) -> Dict:
         return self.stats.copy()

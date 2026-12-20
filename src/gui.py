@@ -26,12 +26,6 @@ try:
 except ImportError:
     winsound = None
 
-# 모던 UI 테마 (pip install sv-ttk 필요)
-try:
-    import sv_ttk
-except ImportError:
-    sv_ttk = None
-
 # libpng 경고 메시지 숨기기 (cv2 import 전에 설정)
 os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
 
@@ -42,7 +36,10 @@ if __package__ in (None, ""):
     from src.adb_controller import ADBController
     from src.backend.manager import BackendFactory
     from src.finder.window_finder import WindowFinder
-    from src.finder.window_resizer import WindowResizer
+    try:
+        from src.finder.window_resizer import WindowResizer
+    except Exception:  # Win32-only (STOVE PC client) helper
+        WindowResizer = None
     from src.app_updater import prepare_update, launch_update, release_assets
     from src.log_split_view import LogSplitView
     from src.auto_update import get_runtime_root
@@ -52,12 +49,13 @@ if __package__ in (None, ""):
     from src.image_matcher import ImageMatcher, read_image, matching_failure_guidance
     from src.json_macro_engine import JsonMacroEngine
     from src.penguin_bot import PenguinBot
+    from src.arena_bot import ArenaBot
     from src.event.events.minigame import MinigameEventBot, MinigameEventConfig, load_event_config
     from src.release_checker import ChannelResult, check_updates
     from src.update_dialog import UpdateConfirmationDialog
     from src.remote_script import RemoteScriptUpdater
     from src.secret_shop_bot import SecretShopBot
-    from src.app_identity import APP_WINDOW_TITLE, resolve_updater_executable, resolve_window_title
+    from src.app_identity import APP_WINDOW_TITLE, UPDATES_ENABLED, resolve_updater_executable, resolve_window_title
     from src.version import APP_VERSION
     from src.failure_report import save_failure_report
     from src.session_settings import (
@@ -71,7 +69,10 @@ else:
     from .adb_controller import ADBController
     from .backend.manager import BackendFactory
     from .finder.window_finder import WindowFinder
-    from .finder.window_resizer import WindowResizer
+    try:
+        from .finder.window_resizer import WindowResizer
+    except Exception:  # Win32-only (STOVE PC client) helper
+        WindowResizer = None
     from .app_updater import prepare_update, launch_update, release_assets
     from .log_split_view import LogSplitView
     from .auto_update import get_runtime_root
@@ -81,12 +82,13 @@ else:
     from .image_matcher import ImageMatcher, read_image, matching_failure_guidance
     from .json_macro_engine import JsonMacroEngine
     from .penguin_bot import PenguinBot
+    from .arena_bot import ArenaBot
     from .event.events.minigame import MinigameEventBot, MinigameEventConfig, load_event_config
     from .release_checker import ChannelResult, check_updates
     from .update_dialog import UpdateConfirmationDialog
     from .remote_script import RemoteScriptUpdater
     from .secret_shop_bot import SecretShopBot
-    from .app_identity import APP_WINDOW_TITLE, resolve_updater_executable, resolve_window_title
+    from .app_identity import APP_WINDOW_TITLE, UPDATES_ENABLED, resolve_updater_executable, resolve_window_title
     from .version import APP_VERSION
     from .failure_report import save_failure_report
     from .session_settings import (
@@ -98,6 +100,7 @@ else:
     from . import i18n
 
 from src.log_retention import BotLogHandler, CleanupResult, cleanup_logs, trim_records
+from src.log_i18n import ChineseLogFormatter
 
 logger = logging.getLogger(__name__)
 LOG_SESSION = contextvars.ContextVar("log_session", default="App")
@@ -151,7 +154,7 @@ def load_window_icon_image(image_path: Path):
                 return ImageTk.PhotoImage(image.copy())
         return tk.PhotoImage(file=str(image_path))
     except Exception as exc:
-        logger.warning("창 아이콘 이미지를 불러오지 못했습니다: %s (%s)", image_path, exc)
+        logger.warning('加载窗口图标图像失败: %s (%s)', image_path, exc)
         return None
 
 
@@ -195,7 +198,7 @@ class TextHandler(logging.Handler):
         # Handler.emit runs with the logging lock held. Never call Tk here:
         # a worker waiting for Tk can deadlock a GUI thread writing a log.
         try:
-            self._messages.put_nowait(self.format(record))
+            self._messages.put_nowait((self.format(record), record.levelname))
         except queue.Full:
             pass  # The file handler still retains the complete log.
 
@@ -213,7 +216,15 @@ class TextHandler(logging.Handler):
             if messages:
                 is_at_bottom = self.text_widget.yview()[1] >= 0.99
                 self.text_widget.configure(state='normal')
-                self.text_widget.insert(tk.END, '\n'.join(messages) + '\n')
+                groups = []
+                for message, level in messages:
+                    tag = {"WARNING": "log_warning", "ERROR": "log_error", "CRITICAL": "log_error", "DEBUG": "log_debug"}.get(level, "log_info")
+                    if groups and groups[-1][0] == tag:
+                        groups[-1][1].append(message)
+                    else:
+                        groups.append((tag, [message]))
+                for tag, lines in groups:
+                    self.text_widget.insert(tk.END, '\n'.join(lines) + '\n', tag)
                 self.text_widget.configure(state='disabled')
                 if is_at_bottom:
                     self.text_widget.yview(tk.END)
@@ -280,6 +291,7 @@ class SessionView:
         "penguin": "penguin",
         "chaos": "dimensional_exploration",
         "event": "event",
+        "arena": "arena",
     }
 
     _SHOP_LAZY_ATTRS = frozenset({
@@ -453,6 +465,8 @@ class SessionView:
         self._restoring_session_settings = False
         self._session_settings_save_after_id = None
         self._conn_status_raw = "● 연결 안됨"
+        self._connecting = False
+        self._scanning = False
         self._last_stats = None
         self._ui_initialized = False
         self._lazy_ui_enabled = True
@@ -555,7 +569,7 @@ class SessionView:
 
         self.release_check_btn = ttk.Button(
             self.release_info_frame,
-            style="Secondary.TButton",
+            style="TButton",
             command=lambda: self.app._start_release_check(manual=True),
         )
         self.release_check_btn.pack(anchor="e", pady=(4, 0))
@@ -563,7 +577,7 @@ class SessionView:
         self.release_link_btn = ttk.Button(
             self.release_info_frame,
             text="업데이트 후 재시작",
-            style="Secondary.TButton",
+            style="TButton",
             command=self._open_release_page,
         )
         self.release_link_btn.pack(anchor="e", pady=(8, 0))
@@ -581,7 +595,7 @@ class SessionView:
         self.prerelease_link_btn = ttk.Button(
             self.release_info_frame,
             text="프리릴리즈 업데이트",
-            style="Secondary.TButton",
+            style="TButton",
             command=self._open_prerelease_page,
         )
         self.prerelease_link_btn.pack(anchor="e", pady=(4, 0))
@@ -669,15 +683,17 @@ class SessionView:
             self.stove_ctrl_frame.grid_remove()
 
         self.mode_notebook = ttk.Notebook(self.frame.options.content)
-        self.mode_notebook.pack(fill=tk.BOTH, expand=False, padx=10, pady=5)
+        self.mode_notebook.pack(fill=tk.BOTH, expand=False, padx=6, pady=(2, 6))
         self.shop_tab = ttk.Frame(self.mode_notebook)
         self.penguin_tab = ttk.Frame(self.mode_notebook)
         self.chaos_tab = ttk.Frame(self.mode_notebook)
         self.event_tab = ttk.Frame(self.mode_notebook)
+        self.arena_tab = ttk.Frame(self.mode_notebook)
         self.mode_notebook.add(self.shop_tab, text="비밀상점")
         self.mode_notebook.add(self.penguin_tab, text="펭귄")
         self.mode_notebook.add(self.chaos_tab, text="자동 탐사")
         self.mode_notebook.add(self.event_tab, text="이벤트")
+        self.mode_notebook.add(self.arena_tab, text="竞技场清票")
 
         self._tab_tooltip_window = None
         self._tab_tooltip_label = None
@@ -686,7 +702,7 @@ class SessionView:
         self.mode_notebook.bind('<Leave>', self._on_mode_notebook_leave, add='+')
         self.mode_notebook.bind('<ButtonPress-1>', self._on_mode_notebook_leave, add='+')
         self.mode_notebook.bind('<Destroy>', self._on_mode_notebook_leave, add='+')
-        for tab in (self.shop_tab, self.penguin_tab, self.chaos_tab, self.event_tab):
+        for tab in (self.shop_tab, self.penguin_tab, self.chaos_tab, self.event_tab, self.arena_tab):
             tab.bind('<Configure>', self._resize_mode_tab, add='+')
 
         self.log_frame = self.frame.log
@@ -700,7 +716,7 @@ class SessionView:
         self.clear_log_btn = ttk.Button(log_header_frame, text="로그 클리어", command=self._clear_log)
         self.clear_log_btn.pack(side=tk.RIGHT, anchor="n")
         self.cleanup_btn = ttk.Button(log_header_frame, text=i18n.tr("누적 파일 정리"),
-                                      style="Secondary.TButton", command=lambda: self.app._cleanup_logs(manual=True))
+                                      style="TButton", command=lambda: self.app._cleanup_logs(manual=True))
         self.cleanup_btn.pack(side=tk.RIGHT, padx=(0, 8))
         self.expand_log_btn = ttk.Button(log_header_frame, text='옵션 다시 보기' if self.frame.expanded else '로그 확대', command=self._toggle_log)
         self.expand_log_btn.pack(side=tk.RIGHT, padx=(0, 8))
@@ -723,7 +739,7 @@ class SessionView:
                     if str(self.mode_notebook.tab(target_widget, "state")) != "disabled":
                         self.mode_notebook.select(target_widget)
                 except Exception:
-                    logger.exception("초기 모드 탭 선택 실패: %s", initial_tab)
+                    logger.exception('选择初始模式标签页失败: %s', initial_tab)
         finally:
             self._restoring_session_settings = False
         self._bind_header_settings_persistence()
@@ -751,6 +767,8 @@ class SessionView:
             self._create_chaos_widgets()
         elif tab_id == "event":
             self._create_event_widgets()
+        elif tab_id == "arena":
+            self._create_arena_widgets()
 
         self._apply_tab_visual_style(tab_id)
         if tab_id == "shop":
@@ -852,7 +870,7 @@ class SessionView:
         self.threshold_header_label = ttk.Label(
             self.settings_frame,
             text="=== 이미지 매칭 정확도 (70-99) ===",
-            font=("맑은 고딕", 9, "bold"),
+            font=("PingFang SC", 9, "bold"),
         )
         self.threshold_header_label.grid(row=0, column=6, columnspan=3, sticky=tk.W, padx=(30, 5), pady=(0, 5))
 
@@ -929,7 +947,7 @@ class SessionView:
         self.test_btn = ttk.Button(control_frame, text="💡 이미지 테스트", command=self._test_image_matching, state=tk.DISABLED)
         self.test_btn.pack(side=tk.LEFT, padx=5)
 
-        self.pause_label = ttk.Label(control_frame, text="", foreground="#FB8C00", font=("맑은 고딕", 10, "bold"))
+        self.pause_label = ttk.Label(control_frame, text="", foreground="#FB8C00", font=("PingFang SC", 10, "bold"))
         self.pause_label.pack(side=tk.LEFT, padx=10)
 
         self.stats_frame = ttk.LabelFrame(self.shop_tab, text="통계", padding=10)
@@ -940,47 +958,47 @@ class SessionView:
 
         self.total_refresh_title_label = ttk.Label(stats_grid, text="진행 완료:")
         self.total_refresh_title_label.grid(row=0, column=0, sticky=tk.W, padx=5, pady=2)
-        self.total_refresh_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.total_refresh_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.total_refresh_label.grid(row=0, column=1, sticky=tk.W, padx=5, pady=2)
 
         self.mystic_title_label = ttk.Label(stats_grid, text="신비의 메달:")
         self.mystic_title_label.grid(row=0, column=4, sticky=tk.W, padx=5, pady=2)
-        self.mystic_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.mystic_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.mystic_label.grid(row=0, column=5, sticky=tk.W, padx=5, pady=2)
 
         self.bookmark_title_label = ttk.Label(stats_grid, text="성약의 책갈피:")
         self.bookmark_title_label.grid(row=0, column=2, sticky=tk.W, padx=5, pady=2)
-        self.bookmark_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.bookmark_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.bookmark_label.grid(row=0, column=3, sticky=tk.W, padx=5, pady=2)
 
         self.elapsed_time_title_label = ttk.Label(stats_grid, text="경과 시간:")
         self.elapsed_time_title_label.grid(row=1, column=6, sticky=tk.W, padx=5, pady=2)
-        self.elapsed_time_label = ttk.Label(stats_grid, text="00:00:00", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.elapsed_time_label = ttk.Label(stats_grid, text="00:00:00", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.elapsed_time_label.grid(row=1, column=7, sticky=tk.W, padx=5, pady=2)
 
         self.sky_stone_title_label = ttk.Label(stats_grid, text="하늘석 사용량:")
         self.sky_stone_title_label.grid(row=1, column=0, sticky=tk.W, padx=5, pady=2)
-        self.sky_stone_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.sky_stone_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.sky_stone_label.grid(row=1, column=1, sticky=tk.W, padx=5, pady=2)
 
         self.bookmark_efficiency_title_label = ttk.Label(stats_grid, text="성약 획득량/하늘석:")
         self.bookmark_efficiency_title_label.grid(row=1, column=2, sticky=tk.W, padx=5, pady=2)
-        self.bookmark_efficiency_label = ttk.Label(stats_grid, text="-", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.bookmark_efficiency_label = ttk.Label(stats_grid, text="-", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.bookmark_efficiency_label.grid(row=1, column=3, sticky=tk.W, padx=5, pady=2)
 
         self.mystic_efficiency_title_label = ttk.Label(stats_grid, text="신비 획득량/하늘석:")
         self.mystic_efficiency_title_label.grid(row=1, column=4, sticky=tk.W, padx=5, pady=2)
-        self.mystic_efficiency_label = ttk.Label(stats_grid, text="-", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.mystic_efficiency_label = ttk.Label(stats_grid, text="-", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.mystic_efficiency_label.grid(row=1, column=5, sticky=tk.W, padx=5, pady=2)
 
         self.friendship_title_label = ttk.Label(stats_grid, text="우정 포인트:")
         self.friendship_title_label.grid(row=0, column=6, sticky=tk.W, padx=5, pady=2)
-        self.friendship_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.friendship_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.friendship_label.grid(row=0, column=7, sticky=tk.W, padx=5, pady=2)
 
         self.estimated_remaining_title_label = ttk.Label(stats_grid, text="예상 남은 시간:")
         self.estimated_remaining_title_label.grid(row=2, column=0, sticky=tk.W, padx=5, pady=2)
-        self.estimated_remaining_label = ttk.Label(stats_grid, text="-", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.estimated_remaining_label = ttk.Label(stats_grid, text="-", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.estimated_remaining_label.grid(row=2, column=1, columnspan=3, sticky=tk.W, padx=5, pady=2)
 
     def _toggle_log(self):
@@ -994,6 +1012,8 @@ class SessionView:
             self._last_mode_tab = selected
             tab = self.mode_notebook.nametowidget(selected)
             height = tab.winfo_reqheight()
+            if height <= 1:
+                return
             if int(self.mode_notebook.cget('height')) != height:
                 self.mode_notebook.configure(height=height)
             if hasattr(self, 'frame') and hasattr(self.frame, 'options'):
@@ -1030,13 +1050,13 @@ class SessionView:
             try:
                 self.mode_notebook.tab(tab_widget, state=target_state)
             except Exception:
-                logger.exception("모드 탭 상태 변경 실패: %s", feature_key)
+                logger.exception('更改模式标签页状态失败: %s', feature_key)
 
         if not selected_still_enabled and first_enabled_tab is not None:
             try:
                 self.mode_notebook.select(first_enabled_tab)
             except Exception:
-                logger.exception("활성 모드 탭 전환 실패")
+                logger.exception('切换活动模式标签页失败')
 
     def _get_mode_tab_index_at(self, x: int, y: int):
         try:
@@ -1088,7 +1108,7 @@ class SessionView:
                 borderwidth=1,
                 padx=10,
                 pady=5,
-                font=("맑은 고딕", 9),
+                font=("PingFang SC", 9),
             )
             lbl.pack()
             self._tab_tooltip_window = tw
@@ -1116,20 +1136,26 @@ class SessionView:
         self.log_frame.configure(style="Card.TFrame")
         self.scan_btn.configure(style="Accent.TButton")
         self.connect_btn.configure(style="Accent.TButton")
-        self.disconnect_btn.configure(style="Secondary.TButton")
-        self.clear_log_btn.configure(style="Secondary.TButton")
+        self.disconnect_btn.configure(style="TButton")
+        self.clear_log_btn.configure(style="TButton")
         self.log_text.configure(
-            background="#201a17",
-            foreground="#f7f1e8",
-            insertbackground="#e0c7a6",
-            selectbackground="#87684c",
-            selectforeground="#fffaf3",
+            background="#0b1220",
+            foreground="#e2e8f0",
+            insertbackground="#93c5fd",
+            selectbackground="#2563eb",
+            selectforeground="#ffffff",
             borderwidth=0,
             relief=tk.FLAT,
-            font=("Consolas", 10),
-            padx=12,
+            font=("Menlo", 11),
+            padx=14,
             pady=12,
+            spacing1=2,
+            spacing3=2,
         )
+        self.log_text.tag_configure("log_info", foreground="#e2e8f0")
+        self.log_text.tag_configure("log_debug", foreground="#94a3b8")
+        self.log_text.tag_configure("log_warning", foreground="#fbbf24")
+        self.log_text.tag_configure("log_error", foreground="#f87171")
         for tab_id in list(self._built_tabs):
             self._apply_tab_visual_style(tab_id)
 
@@ -1140,7 +1166,7 @@ class SessionView:
             for btn in (self.start_btn, self.resume_btn, self.test_btn):
                 btn.configure(style="Accent.TButton")
             for btn in (self.pause_btn, self.stop_btn):
-                btn.configure(style="Secondary.TButton")
+                btn.configure(style="TButton")
             for widget in (
                 self.total_refresh_label,
                 self.mystic_label,
@@ -1156,7 +1182,7 @@ class SessionView:
             self.penguin_settings_frame.configure(style="Card.TLabelframe")
             self.penguin_stats_frame.configure(style="Card.TLabelframe")
             self.penguin_start_btn.configure(style="Accent.TButton")
-            self.penguin_stop_btn.configure(style="Secondary.TButton")
+            self.penguin_stop_btn.configure(style="TButton")
             for widget in (
                 self.penguin_cycle_label,
                 self.penguin_attempt_label,
@@ -1166,13 +1192,13 @@ class SessionView:
         elif tab_id == "chaos":
             self.chaos_start_btn.configure(style="Accent.TButton")
             self.chaos_resume_btn.configure(style="Accent.TButton")
-            self.chaos_stop_btn.configure(style="Secondary.TButton")
-            self.chaos_pause_btn.configure(style="Secondary.TButton")
+            self.chaos_stop_btn.configure(style="TButton")
+            self.chaos_pause_btn.configure(style="TButton")
         elif tab_id == "event":
             self.event_settings_frame.configure(style="Card.TLabelframe")
             self.event_stats_frame.configure(style="Card.TLabelframe")
             self.event_start_btn.configure(style="Accent.TButton")
-            self.event_stop_btn.configure(style="Secondary.TButton")
+            self.event_stop_btn.configure(style="TButton")
             for widget in (
                 self.event_bag_check_label,
                 self.event_bag_clear_label,
@@ -1185,6 +1211,13 @@ class SessionView:
                 widget.configure(style="StatValue.TLabel")
 
     def _sync_release_status(self):
+        if not UPDATES_ENABLED:
+            self.release_check_btn.configure(text=i18n.tr("업데이트 비활성화됨"), state="disabled")
+            self.release_status_label.configure(text=i18n.tr("오프라인 빌드"))
+            self.release_link_btn.pack_forget()
+            self.prerelease_status_label.pack_forget()
+            self.prerelease_link_btn.pack_forget()
+            return
         release = getattr(self.app, "release_info", None)
         prerelease = getattr(self.app, "prerelease_info", None)
         self.release_check_btn.configure(
@@ -1290,11 +1323,19 @@ class SessionView:
             self.mode_notebook.tab(self.penguin_tab, text=i18n.tr("펭귄"))
             self.mode_notebook.tab(self.chaos_tab, text=i18n.tr("자동 탐사"))
             self.mode_notebook.tab(self.event_tab, text=i18n.tr("이벤트"))
+            self.mode_notebook.tab(self.arena_tab, text="竞技场清票")
         except Exception:
             pass
 
         for tab_id in list(self._built_tabs):
             self._apply_tab_ui_language(tab_id)
+
+        for _attr, _key in (
+            ("release_link_btn", "업데이트 후 재시작"),
+            ("prerelease_link_btn", "프리릴리즈 업데이트"),
+        ):
+            if hasattr(self, _attr):
+                getattr(self, _attr).config(text=i18n.tr(_key))
 
         self.log_title_label.config(text=i18n.tr("로그"))
         self.clear_log_btn.config(text=i18n.tr("로그 클리어"))
@@ -1396,7 +1437,7 @@ class SessionView:
             return
         text_handler = TextHandler(self.log_text, self.name)
         text_handler.addFilter(SessionContextFilter())
-        text_handler.setFormatter(logging.Formatter("%(asctime)s - [%(session_name)s] - %(levelname)s - %(message)s"))
+        text_handler.setFormatter(ChineseLogFormatter())
         logging.getLogger().addHandler(text_handler)
         self._log_handler_attached = True
 
@@ -1405,6 +1446,224 @@ class SessionView:
         self.log_text.delete("1.0", tk.END)
         self.log_text.configure(state="disabled")
 
+
+    # ------------------------------------------------------------------ 竞技场清票
+    def _create_arena_widgets(self):
+        self.arena_settings_frame = ttk.LabelFrame(self.arena_tab, text="竞技场清票设置", padding=10)
+        self.arena_settings_frame.pack(fill=tk.X, padx=10, pady=5)
+
+        self.arena_preset_label = ttk.Label(self.arena_settings_frame, text="配队预设位置:")
+        self.arena_preset_label.grid(row=0, column=0, sticky=tk.W, padx=5, pady=5)
+        preset_frame = ttk.Frame(self.arena_settings_frame, style="CardInner.TFrame")
+        preset_frame.grid(row=0, column=1, sticky=tk.W, padx=5, pady=5)
+        self.arena_preset_entry = ttk.Entry(preset_frame, width=6)
+        self.arena_preset_entry.insert(0, "1")
+        self.arena_preset_entry.pack(side=tk.LEFT)
+        self.arena_preset_unit_label = ttk.Label(preset_frame, text="第 N 位")
+        self.arena_preset_unit_label.pack(side=tk.LEFT, padx=(4, 0))
+        self.arena_preset_hint_label = ttk.Label(
+            self.arena_settings_frame,
+            text="按编队列表从上往下数；第 1 位是默认的“好感”，队伍名可以改，位置不变。",
+            wraplength=620,
+        )
+        self.arena_preset_hint_label.grid(row=0, column=2, sticky=tk.W, padx=8, pady=5)
+
+        self.arena_max_label = ttk.Label(self.arena_settings_frame, text="最大战斗场数:")
+        self.arena_max_label.grid(row=1, column=0, sticky=tk.W, padx=5, pady=5)
+        max_frame = ttk.Frame(self.arena_settings_frame, style="CardInner.TFrame")
+        max_frame.grid(row=1, column=1, sticky=tk.W, padx=5, pady=5)
+        self.arena_max_battles_entry = ttk.Entry(max_frame, width=6)
+        self.arena_max_battles_entry.insert(0, "0")
+        self.arena_max_battles_entry.pack(side=tk.LEFT)
+        self.arena_max_unit_label = ttk.Label(max_frame, text="场")
+        self.arena_max_unit_label.pack(side=tk.LEFT, padx=(4, 0))
+        self.arena_max_hint_label = ttk.Label(
+            self.arena_settings_frame,
+            text="0 = 一直打到票清空；填 1 可用于先试打一场。",
+            wraplength=620,
+        )
+        self.arena_max_hint_label.grid(row=1, column=2, sticky=tk.W, padx=8, pady=5)
+
+        self.arena_friend_flags_var = tk.BooleanVar(value=False)
+        self.arena_friend_flags_checkbox = ttk.Checkbutton(
+            self.arena_settings_frame,
+            text="每日自动用友情点买 5 张票（每天仅一次；票为 0/5 时用 100 友情点购买，然后继续清票）",
+            variable=self.arena_friend_flags_var,
+        )
+        self.arena_friend_flags_checkbox.grid(row=2, column=0, columnspan=3, sticky=tk.W, padx=5, pady=4)
+
+        self.arena_sound_var = tk.BooleanVar(value=True)
+        self.arena_sound_checkbox = ttk.Checkbutton(
+            self.arena_settings_frame,
+            text="完成提示音",
+            variable=self.arena_sound_var,
+        )
+        self.arena_sound_checkbox.grid(row=3, column=0, columnspan=2, sticky=tk.W, padx=5, pady=4)
+
+        self.arena_guide_label = ttk.Label(
+            self.arena_settings_frame,
+            text="用法：先把游戏停在「竞技场 → NPC对战」页面。机器人会自动：选一个可挑战的 NPC → 挑战 → 点第 1 位配队 → 战斗开始 → 确认“未配戴装备的英雄”弹窗 → 点右上角 A 开启自动战斗 → 胜利确认 → 回到大厅读票数，循环到票清空。勾选友情点购票后，票为 0/5 时会自动用 100 友情点买 5 张再打 5 场；只选左侧友情点选项，若左侧不可用会取消购买，绝不会使用天空石。",
+            wraplength=900,
+        )
+        self.arena_guide_label.grid(row=4, column=0, columnspan=3, sticky=tk.W, padx=5, pady=(4, 2))
+
+        arena_control_frame = ttk.Frame(self.arena_tab, style="CardInner.TFrame", padding=10)
+        arena_control_frame.pack(fill=tk.X, padx=10, pady=5)
+        self.arena_start_btn = ttk.Button(
+            arena_control_frame,
+            text="开始清票",
+            command=self._start_arena_bot,
+            state=tk.DISABLED,
+        )
+        self.arena_start_btn.pack(side=tk.LEFT, padx=5)
+        self.arena_stop_btn = ttk.Button(
+            arena_control_frame,
+            text="停止",
+            command=self._stop_bot,
+            state=tk.DISABLED,
+        )
+        self.arena_stop_btn.pack(side=tk.LEFT, padx=5)
+        self._arena_status_raw = "待机"
+        self.arena_status_label = ttk.Label(arena_control_frame, text=self._arena_status_raw, wraplength=520)
+        self.arena_status_label.pack(side=tk.LEFT, padx=10)
+
+        self.arena_stats_frame = ttk.LabelFrame(self.arena_tab, text="竞技场统计", padding=10)
+        self.arena_stats_frame.pack(fill=tk.X, padx=10, pady=5)
+        stats_grid = ttk.Frame(self.arena_stats_frame, style="CardInner.TFrame")
+        stats_grid.pack(fill=tk.X)
+        self.arena_battles_title_label = ttk.Label(stats_grid, text="已打场次:")
+        self.arena_battles_title_label.grid(row=0, column=0, sticky=tk.W, padx=5, pady=2)
+        self.arena_battles_label = ttk.Label(stats_grid, text="0", font=("PingFang SC", 10, "bold"))
+        self.arena_battles_label.grid(row=0, column=1, sticky=tk.W, padx=5, pady=2)
+        self.arena_wins_title_label = ttk.Label(stats_grid, text="胜利:")
+        self.arena_wins_title_label.grid(row=0, column=2, sticky=tk.W, padx=5, pady=2)
+        self.arena_wins_label = ttk.Label(stats_grid, text="0", font=("PingFang SC", 10, "bold"))
+        self.arena_wins_label.grid(row=0, column=3, sticky=tk.W, padx=5, pady=2)
+        self.arena_remaining_title_label = ttk.Label(stats_grid, text="剩余票数:")
+        self.arena_remaining_title_label.grid(row=0, column=4, sticky=tk.W, padx=5, pady=2)
+        self.arena_remaining_label = ttk.Label(stats_grid, text="--", font=("PingFang SC", 10, "bold"))
+        self.arena_remaining_label.grid(row=0, column=5, sticky=tk.W, padx=5, pady=2)
+        self.arena_preset_title_label = ttk.Label(stats_grid, text="使用配队: 第 1 位")
+        self.arena_preset_title_label.grid(row=0, column=6, sticky=tk.W, padx=12, pady=2)
+
+    def _start_arena_bot(self):
+        if self._manual_cleanup_busy():
+            return
+        with log_session(self.name):
+            if self.is_running or getattr(self, '_stove_resize_pending', False) or (self.bot_thread and self.bot_thread.is_alive()):
+                return
+            if not self.adb_controller:
+                messagebox.showerror("错误", "还没有连接设备（ADB）。请先连接后再开始。")
+                return
+            if not self._ensure_stove_window_on_screen():
+                return
+            try:
+                preset_index = int(self.arena_preset_entry.get().strip())
+                max_battles = int(self.arena_max_battles_entry.get().strip())
+                if preset_index <= 0 or preset_index > 12:
+                    raise ValueError("预设位置需在 1~12 之间")
+                if max_battles < 0:
+                    raise ValueError("最大场数不能为负数")
+            except ValueError as exc:
+                messagebox.showerror("错误", f"设置值不正确：{exc}\n编队预设位置从 1 开始数，最大场数填 0 表示清空票。")
+                return
+
+            self._save_session_settings()
+            self.was_stopped_by_user = False
+            self.runtime_dir.mkdir(parents=True, exist_ok=True)
+            self.bot = ArenaBot(
+                self.adb_controller,
+                preset_index=preset_index,
+                max_battles=max_battles,
+                debug_mode=self.debug_mode_var.get(),
+                runtime_dir=self.runtime_dir,
+                base_dir=str(get_resource_root()),
+                use_friend_flags=bool(self.arena_friend_flags_var.get()),
+                daily_state_path=get_resource_root() / "logs" / "arena_daily_flags.json",
+            )
+            self.is_running = True
+            self.current_mode = "arena"
+            self._arena_status_raw = "运行中"
+            self.arena_status_label.config(text=self._arena_status_raw)
+            self.arena_preset_title_label.config(text=f"使用配队: 第 {preset_index} 位")
+            self._set_running_ui(True)
+            self._update_arena_stats({"battles_finished": 0, "battles_won": 0, "remaining_flags": None})
+            self.bot_thread = threading.Thread(target=self._run_arena_bot, daemon=True)
+            self.bot_thread.start()
+
+    def _run_arena_bot(self):
+        with log_session(self.name):
+            has_error = False
+            try:
+                self.root.after(500, self._update_running_state)
+                final_stats = self.bot.run()
+                status = final_stats.get("status")
+                if status == "failed":
+                    has_error = True
+                    self._save_failure_report(final_stats)
+                self._arena_status_raw = {
+                    "cleared": "票已清空",
+                    "stopped": "已停止",
+                    "limit": "达到场数上限",
+                    "failed": "出错",
+                }.get(status, "已结束")
+                self.root.after(0, lambda: self._update_arena_stats(self.bot.get_stats()))
+                if not self.app.is_closing:
+                    self.root.after(0, lambda: self.arena_status_label.config(text=self._arena_status_raw))
+                self.log(self._format_arena_summary("竞技场清票完成" if status in ("cleared", "limit") else "竞技场清票结束", final_stats))
+            except Exception as e:
+                has_error = True
+                logger.error("竞技场清票执行中出错: %s", e, exc_info=True)
+                self._save_failure_report({"status": "failed", "reason": str(e)})
+                self._arena_status_raw = "出错"
+                if not self.app.is_closing:
+                    self.root.after(0, lambda: self.arena_status_label.config(text=self._arena_status_raw))
+                    self.root.after(0, lambda error=str(e): messagebox.showerror(
+                        "错误", f"竞技场清票出错:\n{error}"))
+            finally:
+                self.is_running = False
+                if not self.app.is_closing:
+                    self.root.after(0, lambda: self._set_running_ui(False))
+                    if self.was_stopped_by_user or has_error:
+                        self.root.after(0, lambda: self._play_stopped_sound("arena"))
+                    else:
+                        self.root.after(0, lambda: self._play_complete_sound("arena"))
+
+    def _update_arena_stats(self, stats):
+        self.arena_battles_label.config(text=str(stats.get("battles_finished", 0)))
+        self.arena_wins_label.config(text=str(stats.get("battles_won", 0)))
+        remaining = stats.get("remaining_flags")
+        max_flags = stats.get("max_flags")
+        if remaining is None:
+            self.arena_remaining_label.config(text="--")
+        elif max_flags is None:
+            self.arena_remaining_label.config(text=str(remaining))
+        else:
+            self.arena_remaining_label.config(text=f"{remaining}/{max_flags}")
+
+    def _format_arena_summary(self, title, stats):
+        remaining = stats.get("remaining_flags")
+        max_flags = stats.get("max_flags")
+        if remaining is None:
+            remain_text = "未识别"
+        elif max_flags is not None:
+            remain_text = f"{remaining}/{max_flags}"
+        else:
+            remain_text = str(remaining)
+        elapsed = stats.get("elapsed_time", 0)
+        minutes, seconds = divmod(int(elapsed), 60)
+        lines = [
+            title,
+            f"- 已打场次: {stats.get('battles_finished', 0)}场",
+            f"- 胜利: {stats.get('battles_won', 0)}场",
+            f"- 剩余票数: {remain_text}",
+            f"- 用时: {minutes:02d}:{seconds:02d}",
+        ]
+        if stats.get("friend_flags_bought"):
+            lines.append("- 每日友情点购票: 已购买 5 张（100 友情点）")
+        if stats.get("reason"):
+            lines.append(f"- 说明: {stats['reason']}")
+        return "\n".join(lines)
 
     def _create_penguin_widgets(self):
         self.penguin_settings_frame = ttk.LabelFrame(self.penguin_tab, text="펭귄 구매 설정", padding=10)
@@ -1452,17 +1711,17 @@ class SessionView:
 
         self.penguin_completed_title_label = ttk.Label(stats_grid, text="완료 사이클:")
         self.penguin_completed_title_label.grid(row=0, column=0, sticky=tk.W, padx=5, pady=2)
-        self.penguin_cycle_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.penguin_cycle_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.penguin_cycle_label.grid(row=0, column=1, sticky=tk.W, padx=5, pady=2)
 
         self.penguin_attempt_title_label = ttk.Label(stats_grid, text="구매 시도:")
         self.penguin_attempt_title_label.grid(row=0, column=2, sticky=tk.W, padx=5, pady=2)
-        self.penguin_attempt_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.penguin_attempt_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.penguin_attempt_label.grid(row=0, column=3, sticky=tk.W, padx=5, pady=2)
 
         self.penguin_purchase_title_label = ttk.Label(stats_grid, text="구매 완료:")
         self.penguin_purchase_title_label.grid(row=0, column=4, sticky=tk.W, padx=5, pady=2)
-        self.penguin_purchase_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("맑은 고딕", 10, "bold"))
+        self.penguin_purchase_label = ttk.Label(stats_grid, text="0", foreground="#1E88E5", font=("PingFang SC", 10, "bold"))
         self.penguin_purchase_label.grid(row=0, column=5, sticky=tk.W, padx=5, pady=2)
 
     def _check_chaos_hero_cost_warning(self):
@@ -1533,7 +1792,11 @@ class SessionView:
             self.chaos_hero_choices[class_id] = [key for key, hero in choices]
             localized(ttk.Label, settings, role["label"] + ":").grid(row=row, column=base_col, sticky=tk.W, padx=(10 if col_idx > 0 else 5, 2), pady=5)
             combo = ttk.Combobox(settings, values=[self._chaos_hero_label(hero) for key, hero in choices], state="readonly", width=18)
-            default_hero = "savior_adin" if class_id == "thief" and "savior_adin" in self.chaos_hero_choices[class_id] else role["default_hero"]
+            # 国服账号可直接使用的默认英雄：骑士用冒险家拉斯，潜行者用救援者艾庭
+            _cn_defaults = {"knight": "ras", "thief": "savior_adin"}
+            _preferred = _cn_defaults.get(class_id)
+            default_hero = (_preferred if _preferred in self.chaos_hero_choices[class_id]
+                            else role["default_hero"])
             combo.current(self.chaos_hero_choices[class_id].index(default_hero))
             combo.grid(row=row, column=base_col + 1, sticky=tk.W, padx=2, pady=5)
             self.chaos_hero_combos[class_id] = combo
@@ -1549,7 +1812,7 @@ class SessionView:
         self.chaos_cost_fallback = tk.BooleanVar(value=True)
         localized(ttk.Checkbutton, options_row, "코스트 초과 시 대체 영웅 자동 영입", variable=self.chaos_cost_fallback,
                         command=self._save_chaos_preset).pack(side=tk.LEFT)
-        self.chaos_cost_warning_label = ttk.Label(options_row, text="", wraplength=480, foreground="#d97706", font=("맑은 고딕", 9))
+        self.chaos_cost_warning_label = ttk.Label(options_row, text="", wraplength=480, foreground="#d97706", font=("PingFang SC", 9))
         self.chaos_cost_warning_label.pack(side=tk.LEFT, padx=10)
 
         for combo in self.chaos_hero_combos.values():
@@ -1649,7 +1912,7 @@ class SessionView:
 
     @staticmethod
     def _chaos_preset_path():
-        base = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local')
+        base = Path.home() / 'Library' / 'Application Support' if sys.platform == 'darwin' else Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local')
         return base / 'SecretShopBot-E7' / 'exploration-presets.json'
 
     def _restore_chaos_preset(self):
@@ -1675,7 +1938,7 @@ class SessionView:
                 self.chaos_cost_fallback.set(fallback)
             self._check_chaos_hero_cost_warning()
         except Exception:
-            logger.exception('탐사 영웅 프리셋 복원 실패 — 기본 설정을 사용합니다.')
+            logger.exception('恢复探索英雄预设失败 — 使用默认设置。')
 
     def _save_chaos_preset(self):
         temporary = None
@@ -1700,13 +1963,13 @@ class SessionView:
                 json.dump(data, stream, ensure_ascii=False, indent=2)
             os.replace(temporary, path)
         except Exception:
-            logger.exception('탐사 영웅 프리셋 저장 실패')
+            logger.exception('保存探索英雄预设失败')
         finally:
             if temporary and Path(temporary).exists():
                 try:
                     Path(temporary).unlink()
                 except OSError:
-                    logger.warning('탐사 프리셋 임시 파일 정리 실패: %s', temporary)
+                    logger.warning('清理探索预设临时文件失败: %s', temporary)
 
     def _create_event_widgets(self):
         self.event_settings_frame = ttk.LabelFrame(self.event_tab, text="이벤트 설정 (아르티나 키우기)", padding=10)
@@ -1811,37 +2074,37 @@ class SessionView:
 
         self.event_bag_check_title_label = ttk.Label(stats_grid, text="가방 확인:")
         self.event_bag_check_title_label.grid(row=0, column=0, sticky=tk.W, padx=5, pady=2)
-        self.event_bag_check_label = ttk.Label(stats_grid, text="0", font=("맑은 고딕", 10, "bold"))
+        self.event_bag_check_label = ttk.Label(stats_grid, text="0", font=("PingFang SC", 10, "bold"))
         self.event_bag_check_label.grid(row=0, column=1, sticky=tk.W, padx=5, pady=2)
 
         self.event_bag_clear_title_label = ttk.Label(stats_grid, text="일괄 판매:")
         self.event_bag_clear_title_label.grid(row=0, column=2, sticky=tk.W, padx=5, pady=2)
-        self.event_bag_clear_label = ttk.Label(stats_grid, text="0", font=("맑은 고딕", 10, "bold"))
+        self.event_bag_clear_label = ttk.Label(stats_grid, text="0", font=("PingFang SC", 10, "bold"))
         self.event_bag_clear_label.grid(row=0, column=3, sticky=tk.W, padx=5, pady=2)
 
         self.event_fever_title_label = ttk.Label(stats_grid, text="피버 발동:")
         self.event_fever_title_label.grid(row=0, column=4, sticky=tk.W, padx=5, pady=2)
-        self.event_fever_label = ttk.Label(stats_grid, text="0", font=("맑은 고딕", 10, "bold"))
+        self.event_fever_label = ttk.Label(stats_grid, text="0", font=("PingFang SC", 10, "bold"))
         self.event_fever_label.grid(row=0, column=5, sticky=tk.W, padx=5, pady=2)
 
         self.event_rest_skip_title_label = ttk.Label(stats_grid, text="휴식 대기:")
         self.event_rest_skip_title_label.grid(row=1, column=0, sticky=tk.W, padx=5, pady=2)
-        self.event_rest_skip_label = ttk.Label(stats_grid, text="0", font=("맑은 고딕", 10, "bold"))
+        self.event_rest_skip_label = ttk.Label(stats_grid, text="0", font=("PingFang SC", 10, "bold"))
         self.event_rest_skip_label.grid(row=1, column=1, sticky=tk.W, padx=5, pady=2)
 
         self.event_upgrade_title_label = ttk.Label(stats_grid, text="업그레이드:")
         self.event_upgrade_title_label.grid(row=1, column=2, sticky=tk.W, padx=5, pady=2)
-        self.event_upgrade_label = ttk.Label(stats_grid, text="0", font=("맑은 고딕", 10, "bold"))
+        self.event_upgrade_label = ttk.Label(stats_grid, text="0", font=("PingFang SC", 10, "bold"))
         self.event_upgrade_label.grid(row=1, column=3, sticky=tk.W, padx=5, pady=2)
 
         self.event_next_bag_title_label = ttk.Label(stats_grid, text="다음 가방 확인:")
         self.event_next_bag_title_label.grid(row=1, column=4, sticky=tk.W, padx=5, pady=2)
-        self.event_next_bag_label = ttk.Label(stats_grid, text="-", font=("맑은 고딕", 10, "bold"))
+        self.event_next_bag_label = ttk.Label(stats_grid, text="-", font=("PingFang SC", 10, "bold"))
         self.event_next_bag_label.grid(row=1, column=5, sticky=tk.W, padx=5, pady=2)
 
         self.event_challenge_title_label = ttk.Label(stats_grid, text="도전하기:")
         self.event_challenge_title_label.grid(row=2, column=0, sticky=tk.W, padx=5, pady=2)
-        self.event_challenge_label = ttk.Label(stats_grid, text="0", font=("맑은 고딕", 10, "bold"))
+        self.event_challenge_label = ttk.Label(stats_grid, text="0", font=("PingFang SC", 10, "bold"))
         self.event_challenge_label.grid(row=2, column=1, sticky=tk.W, padx=5, pady=2)
 
 
@@ -2072,36 +2335,61 @@ class SessionView:
             self.buy_count_entry.config(state=tk.NORMAL)
 
     def _scan_devices(self):
+        if getattr(self, "_scanning", False):
+            return
+        self._scanning = True
+        if hasattr(self, "scan_btn"):
+            self.scan_btn.config(state=tk.DISABLED)
         with log_session(self.name):
-            try:
-                temp_adb = ADBController()
-                devices = temp_adb.get_devices()
-                if not devices:
-                    logger.warning("⚠️ 연결된 장치가 없습니다. 앱플레이어의 ADB 브릿지/ADB 디버깅 옵션이 활성화되어 있는지 확인하세요.")
-                    self.scanned_devices = {}
-                    self.selected_device_info = None
-                    self.device_combo["values"] = []
-                    return
+            logger.info("正在搜索 ADB 设备...")
 
-                unavailable_devices = [d for d in devices if d.get("status") != "device"]
-                if unavailable_devices:
-                    logger.warning(
-                        "⚠️ ADB 장치가 정상 상태가 아닙니다: %s. 앱플레이어의 ADB 브릿지/ADB 디버깅 옵션을 확인하세요.",
-                        unavailable_devices,
-                    )
+        def worker():
+            with log_session(self.name):
+                devices = None
+                error = None
+                try:
+                    devices = ADBController().get_devices()
+                except Exception as exc:
+                    error = str(exc)
+                if not self.app.is_closing:
+                    self.root.after(0, self._finish_scan_devices, devices, error)
 
-                self.scanned_devices = {
-                    f"{device['id']} ({device['status']})": device
-                    for device in devices
-                }
-                device_list = list(self.scanned_devices.keys())
-                self.device_combo["values"] = device_list
-                if device_list:
-                    self.device_combo.current(0)
-                    self._on_device_selected(None)
-                logger.info("🔍 장치 %s개 발견: %s", len(devices), [d["id"] for d in devices])
-            except Exception as e:
-                logger.error("장치 검색 중 오류: %s", e)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_scan_devices(self, devices, error):
+        self._scanning = False
+        if not getattr(self, "_ui_initialized", False):
+            return
+        if hasattr(self, "scan_btn"):
+            self.scan_btn.config(state=tk.NORMAL)
+        with log_session(self.name):
+            if error is not None:
+                logger.error('搜索设备时出错: %s', error)
+                return
+            if not devices:
+                logger.warning("⚠️ 未检测到已连接设备，请确认模拟器的 ADB 调试已开启。")
+                self.scanned_devices = {}
+                self.selected_device_info = None
+                self.device_combo["values"] = []
+                return
+
+            unavailable_devices = [d for d in devices if d.get("status") != "device"]
+            if unavailable_devices:
+                logger.warning(
+                    '⚠️ ADB 设备状态异常: %s。请检查模拟器的 ADB 桥接/ADB 调试选项。',
+                    unavailable_devices,
+                )
+
+            self.scanned_devices = {
+                f"{device['id']} ({device['status']})": device
+                for device in devices
+            }
+            device_list = list(self.scanned_devices.keys())
+            self.device_combo["values"] = device_list
+            if device_list:
+                self.device_combo.current(0)
+                self._on_device_selected(None)
+            logger.info("🔍 发现 %s 个设备: %s", len(devices), [d["id"] for d in devices])
 
     def _on_device_selected(self, event):
         if self.device_combo.get():
@@ -2135,6 +2423,7 @@ class SessionView:
             "penguin": self.penguin_tab,
             "chaos": self.chaos_tab,
             "event": self.event_tab,
+            "arena": self.arena_tab,
         }
 
     def _get_active_mode_tab_id(self) -> str:
@@ -2169,7 +2458,7 @@ class SessionView:
             saved = data.get("sessions", {}).get(self.session_id)
             self._saved_session_data = copy.deepcopy(saved) if isinstance(saved, dict) else {}
         except Exception:
-            logger.exception("세션 설정 복원 실패 — 기본 설정을 사용합니다.")
+            logger.exception('恢复会话设置失败 — 使用默认设置。')
             self._saved_session_data = {}
         return self._saved_session_data
 
@@ -2205,6 +2494,13 @@ class SessionView:
                 "buy_future_investment": bool(self.chaos_buy_future_investment.get()),
                 "play_sound": bool(self.chaos_sound_var.get()),
             }
+        if tab_id == "arena" and "arena" in self._built_tabs:
+            return {
+                "preset_index": self.arena_preset_entry.get(),
+                "max_battles": self.arena_max_battles_entry.get(),
+                "friend_flags": bool(self.arena_friend_flags_var.get()),
+                "play_sound": bool(self.arena_sound_var.get()),
+            }
         if tab_id == "event" and "event" in self._built_tabs:
             return {
                 "bag_interval": self.event_bag_interval_entry.get(),
@@ -2227,7 +2523,7 @@ class SessionView:
             "debug_mode": bool(self.debug_mode_var.get()),
             "mumu_mode": bool(self.mumu_mode_var.get()),
         }
-        for tab_id in ("shop", "penguin", "chaos", "event"):
+        for tab_id in ("shop", "penguin", "chaos", "event", "arena"):
             section = self._collect_tab_settings(tab_id)
             if section is not None:
                 payload[tab_id] = section
@@ -2322,6 +2618,18 @@ class SessionView:
                     if isinstance(chaos.get("play_sound"), bool):
                         self.chaos_sound_var.set(chaos["play_sound"])
 
+            if "arena" in target_tabs and "arena" in self._built_tabs:
+                arena = saved.get("arena")
+                if isinstance(arena, dict):
+                    if "preset_index" in arena:
+                        self._set_entry_value(self.arena_preset_entry, arena["preset_index"])
+                    if "max_battles" in arena:
+                        self._set_entry_value(self.arena_max_battles_entry, arena["max_battles"])
+                    if isinstance(arena.get("friend_flags"), bool):
+                        self.arena_friend_flags_var.set(arena["friend_flags"])
+                    if isinstance(arena.get("play_sound"), bool):
+                        self.arena_sound_var.set(arena["play_sound"])
+
             if "event" in target_tabs and "event" in self._built_tabs:
                 event = saved.get("event")
                 if isinstance(event, dict):
@@ -2351,7 +2659,7 @@ class SessionView:
                             self._ensure_tab_built(active_tab)
                             self.mode_notebook.select(tab_widget)
                     except Exception:
-                        logger.exception("마지막 사용 탭 복원 실패: %s", active_tab)
+                        logger.exception('恢复上次使用的标签页失败: %s', active_tab)
         finally:
             self._restoring_session_settings = False
 
@@ -2367,7 +2675,7 @@ class SessionView:
             self._apply_session_settings_dict(saved, shop_only=shop_only)
             return True
         except Exception:
-            logger.exception("세션 설정 복원 실패 — 기본 설정을 사용합니다.")
+            logger.exception('恢复会话设置失败 — 使用默认设置。')
             return False
 
     def _cancel_pending_session_settings_save(self) -> None:
@@ -2397,7 +2705,7 @@ class SessionView:
             self._last_saved_settings_payload = copy.deepcopy(payload)
             self._saved_session_data = copy.deepcopy(payload)
         except Exception:
-            logger.exception("세션 설정 저장 실패")
+            logger.exception('保存会话设置失败')
 
     def _schedule_session_settings_save(self, _event=None) -> None:
         if getattr(self, "_restoring_session_settings", False) or not getattr(self, "_ui_initialized", False):
@@ -2446,6 +2754,9 @@ class SessionView:
                 self.chaos_buy_future_investment,
             )
             entries_to_bind = (self.chaos_target_clears_entry,)
+        elif tab_id == "arena":
+            vars_to_bind = (self.arena_sound_var, self.arena_friend_flags_var)
+            entries_to_bind = (self.arena_preset_entry, self.arena_max_battles_entry)
         elif tab_id == "event":
             vars_to_bind = (
                 self.event_auto_fever_var,
@@ -2486,7 +2797,7 @@ class SessionView:
                     process_names=["epicseven.exe", "EpicSeven.exe"],
                     visible_only=False
                 )
-                logger.info("STOVE raw_wins: %d개 발견 (%s)", len(raw_wins), [f"{hex(w.hwnd)}:{w.class_name}:{w.client_size}" for w in raw_wins[:5]])
+                logger.info('STOVE raw_wins: 发现 %d 个 (%s)', len(raw_wins), [f"{hex(w.hwnd)}:{w.class_name}:{w.client_size}" for w in raw_wins[:5]])
                 filtered = []
                 for w in raw_wins:
                     if w.pid == my_pid:
@@ -2510,19 +2821,19 @@ class SessionView:
                     x.is_minimized,
                     abs(x.client_size[0] - 1280) + abs(x.client_size[1] - 720)
                 ))
-                logger.info("STOVE filtered: %d개 발견", len(filtered))
+                logger.info('STOVE filtered: 发现 %d 个', len(filtered))
                 self.scanned_stove_windows = filtered
             except Exception as e:
-                logger.error("STOVE 창 검색 중 오류: %s", e)
+                logger.error('搜索 STOVE 窗口时出错: %s', e)
                 self.scanned_stove_windows = []
 
             self._refresh_stove_combo_labels()
             if not self.scanned_stove_windows:
-                logger.info("STOVE 에픽세븐 창을 찾을 수 없습니다. 게임이 실행 중인지 확인하세요.")
+                logger.info('未找到 STOVE Epic Seven 窗口。请确认游戏正在运行。')
                 return False
             else:
                 options = self.stove_combo.cget("values")
-                logger.info("STOVE 창 감지 완료: %s", options[0] if options else "")
+                logger.info('STOVE 窗口检测完成: %s', options[0] if options else "")
                 return True
 
     def _resize_stove_window(self):
@@ -2550,7 +2861,7 @@ class SessionView:
             resizer.request(hwnd)
         except (OSError, ValueError) as exc:
             self.stove_resize_status.config(text=i18n.tr(str(exc)))
-            logger.warning('STOVE 창 크기 조정 실패: %s', exc)
+            logger.warning('调整 STOVE 窗口大小失败: %s', exc)
             return
         self._stove_resize_pending = True
         self._stove_resize_sessions = [self]
@@ -2579,17 +2890,17 @@ class SessionView:
                         window.client_size = size
                 self._refresh_stove_combo_labels()
             self.stove_resize_status.config(text=text)
-            logger.info('STOVE 창 크기 조정: %s', text)
+            logger.info('调整 STOVE 窗口大小: %s', text)
         except (OSError, ValueError) as exc:
             self.stove_resize_status.config(text=i18n.tr(str(exc)))
-            logger.warning('STOVE 창 크기 확인 실패: %s', exc)
+            logger.warning('获取 STOVE 窗口大小失败: %s', exc)
         for session in self._stove_resize_sessions:
             session._stove_resize_pending = False
         self.stove_resize_btn.config(state=tk.NORMAL)
 
     def _restart_as_admin(self):
         import ctypes
-        logger.info("관리자 권한(UAC) 재실행을 요청합니다...")
+        logger.info('正在请求以管理员权限(UAC)重新启动...')
         script_path = Path(sys.argv[0]).resolve()
         ret = ctypes.windll.shell32.ShellExecuteW(
             None, "runas", sys.executable, f'"{script_path}"', None, 1
@@ -2605,11 +2916,11 @@ class SessionView:
 
     def _connect_stove(self):
         with log_session(self.name):
-            logger.info("STOVE PC 클라이언트 연결 시도 중...")
+            logger.info('正在尝试连接 STOVE PC 客户端...')
             import ctypes
             is_admin_user = bool(ctypes.windll.shell32.IsUserAnAdmin()) if sys.platform == "win32" else True
             if not is_admin_user:
-                logger.warning("경고: 관리자 권한으로 실행되지 않았습니다. STOVE 제어(PostMessage)가 차단될 수 있습니다.")
+                logger.warning('警告: 当前未以管理员权限运行。STOVE 控制(PostMessage)可能被阻止。')
 
             selected_hwnd = None
             if hasattr(self, "stove_combo") and self.stove_combo.current() >= 0:
@@ -2620,13 +2931,13 @@ class SessionView:
             dev = BackendFactory.create_win32_device(hwnd=selected_hwnd)
             if not dev:
                 self._set_connection_status("● 창 없음", "#E53935")
-                logger.error("❌ 에픽세븐 클라이언트 창을 찾을 수 없습니다. 게임이 실행 중인지 확인하세요.")
+                logger.error('❌ 未找到 Epic Seven 客户端窗口。请确认游戏正在运行。')
                 return
 
             # If window is minimized or not visible, restore and show it
             hwnd = dev.capture_backend.hwnd
             if ctypes.windll.user32.IsIconic(hwnd) or not ctypes.windll.user32.IsWindowVisible(hwnd):
-                logger.info("에픽세븐 창을 화면에 복원/표시합니다.")
+                logger.info('将 Epic Seven 窗口恢复/显示到屏幕。')
                 ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
                 ctypes.windll.user32.ShowWindow(hwnd, 5)  # SW_SHOW
                 import time
@@ -2635,15 +2946,17 @@ class SessionView:
             connected, msg = dev.test_connection()
             if not connected:
                 self._set_connection_status("● 통신 실패", "#E53935")
-                logger.error("❌ STOVE 연결 실패: %s", msg)
+                logger.error('❌ STOVE 连接失败: %s', msg)
                 return
 
             self.adb_controller = dev
             self._set_connection_status("● 연결됨 (STOVE)", "#43A047")
             self._sync_connected_controls(connected=True)
-            logger.info("✅ STOVE 에픽세븐 클라이언트 연결 및 테스트 통신 성공: HWND 0x%X", dev.capture_backend.hwnd)
+            logger.info('✅ STOVE Epic Seven 客户端连接及测试通信成功: HWND 0x%X', dev.capture_backend.hwnd)
 
     def _connect_adb(self):
+        if getattr(self, "_connecting", False):
+            return
         with log_session(self.name):
             selected_entry = self.scanned_devices.get(self.device_combo.get())
             if selected_entry:
@@ -2665,34 +2978,71 @@ class SessionView:
 
             if self.app.is_device_in_use(device_id, self):
                 self._set_connection_status("● 사용 중", "#E53935")
-                logger.error("❌ %s 장치는 다른 세션에서 이미 사용 중입니다.", device_id)
+                logger.error('❌ %s 设备已在其他会话中使用。', device_id)
                 return
 
-            self.adb_controller = ADBController()
-            self._apply_input_profile()
-            if is_network_device:
-                ip, port_text = device_id.rsplit(":", 1)
-                connected = self.adb_controller.connect(ip, int(port_text))
-            else:
-                connected = self.adb_controller.connect_device(device_id)
+            self._connecting = True
+            if hasattr(self, "connect_btn"):
+                self.connect_btn.config(state=tk.DISABLED)
+            self._set_connection_status("● 연결 중...", "#FB8C00")
+            logger.info("正在连接 ADB: %s", device_id)
 
-            if connected:
-                logger.info("ADB 테스트 통신 확인 중...")
-                test_ok, test_message = self.adb_controller.test_connection()
-                if test_ok:
-                    self._set_connection_status("● 연결됨", "#43A047")
-                    self._sync_connected_controls(connected=True)
-                    logger.info("✅ ADB 연결 및 테스트 통신 성공: %s", device_id)
-                else:
-                    self._set_connection_status("● 통신 실패", "#E53935")
-                    logger.error("❌ ADB 테스트 통신 실패: %s", test_message)
-                    logger.error("앱플레이어의 ADB 브릿지/ADB 디버깅 옵션이 활성화되어 있는지 확인한 뒤 다시 연결하세요.")
-                    self.adb_controller.disconnect()
-                    self.adb_controller = None
-            else:
-                self._set_connection_status("● 연결 실패", "#E53935")
-                logger.error("❌ ADB 연결 실패: %s - 앱플레이어 실행 상태와 ADB 브릿지/ADB 디버깅 옵션을 확인하세요", device_id)
-                self.adb_controller = None
+        # ADB connect + screenshot test can block for several seconds; keep Tk free.
+        def worker():
+            with log_session(self.name):
+                controller = ADBController()
+                connected = False
+                test_ok = False
+                test_message = ""
+                try:
+                    if is_network_device:
+                        ip, port_text = device_id.rsplit(":", 1)
+                        connected = controller.connect(ip, int(port_text))
+                    else:
+                        connected = controller.connect_device(device_id)
+
+                    if connected:
+                        logger.info("正在测试 ADB 通信...")
+                        test_ok, test_message = controller.test_connection()
+                        if test_ok:
+                            logger.info("✅ ADB 连接及通信测试成功: %s", device_id)
+                        else:
+                            logger.error("❌ ADB 通信测试失败: %s", test_message)
+                            logger.error("请确认模拟器的 ADB 调试已开启后重新连接。")
+                    else:
+                        logger.error("❌ ADB 连接失败: %s - 请检查模拟器运行状态以及 ADB 调试选项", device_id)
+                except Exception as exc:
+                    logger.error("ADB 连接失败: %s", exc)
+                    connected = False
+                if not (connected and test_ok):
+                    try:
+                        controller.disconnect()
+                    except Exception:
+                        pass
+                    controller = None
+                if not self.app.is_closing:
+                    self.root.after(0, self._finish_adb_connect, device_id, controller,
+                                    connected, test_ok, test_message)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_adb_connect(self, device_id, controller, connected, test_ok, test_message):
+        self._connecting = False
+        if not getattr(self, "_ui_initialized", False):
+            return
+        if hasattr(self, "connect_btn"):
+            self.connect_btn.config(state=tk.NORMAL)
+        if connected and test_ok and controller is not None:
+            self.adb_controller = controller
+            self._apply_input_profile()
+            self._set_connection_status("● 연결됨", "#43A047")
+            self._sync_connected_controls(connected=True)
+        elif connected:
+            self.adb_controller = None
+            self._set_connection_status("● 통신 실패", "#E53935")
+        else:
+            self.adb_controller = None
+            self._set_connection_status("● 연결 실패", "#E53935")
 
     def _on_input_profile_changed(self):
         self._apply_input_profile()
@@ -2740,7 +3090,7 @@ class SessionView:
                 "buy_count": int(buy_count),
             }
             logger.info(
-                "💡 비상런 이어하기 준비됨: 남은 리프레시 %d회 (하늘석 %s개)",
+                '💡 紧急运行续接已就绪: 剩余刷新 %d 次 (天空石 %s 个)',
                 remaining,
                 f"{remaining * self.SKY_STONES_PER_REFRESH:,}",
             )
@@ -2896,12 +3246,12 @@ class SessionView:
         try:
             result = WindowResizer().ensure_on_screen(hwnd)
         except (OSError, ValueError) as exc:
-            logger.warning("STOVE 창 화면 영역 확인 실패: %s", exc)
+            logger.warning('获取 STOVE 窗口屏幕区域失败: %s', exc)
             return True
         if result.get("restored"):
-            logger.info("최소화된 게임 창을 복원했습니다. (최소화 상태에서는 화면을 캡처할 수 없습니다.)")
+            logger.info('已恢复最小化的游戏窗口。(最小化状态下无法截取画面。)')
         if result.get("repositioned"):
-            logger.warning("⚠️ 게임 창 일부가 모니터 화면 밖으로 벗어나 있어 작업 영역 안으로 자동 이동했습니다.")
+            logger.warning('⚠️ 游戏窗口部分超出显示器范围，已自动移入工作区域。')
         if result.get("minimized") or result.get("still_clipped"):
             messagebox.showwarning(
                 i18n.tr("게임 창 위치 확인"),
@@ -2922,7 +3272,7 @@ class SessionView:
             # STOVE matches against a normalized frame. Check the source window size.
             size = capture_backend.get_raw_size()
         if not size or min(size) <= 0:
-            logger.warning("비밀상점 시작 전 화면 해상도를 확인할 수 없습니다.")
+            logger.warning('开始秘密商店前无法确认屏幕分辨率。')
             return True
         if size == WindowResizer.TARGET_SIZE:
             return True
@@ -3124,7 +3474,7 @@ class SessionView:
             try:
                 result = self.bot.run()
             except Exception as exc:
-                logger.exception("자동 탐사 실행 오류")
+                logger.exception('自动探索执行出错')
                 result = {"status": "failed", "phase": "실행 오류", "reason": str(exc)}
             if (result.get('status') == 'failed' or
                     (result.get('status') == 'stopped' and result.get('reason') not in
@@ -3178,7 +3528,7 @@ class SessionView:
                 Path(self.runtime_dir).parent, get_resource_root() / 'logs' / 'bot.log',
                 result, self.bot, self.name, self.current_mode, self.adb_controller)
         except Exception:
-            logger.exception('비정상 종료 보고서 준비 실패')
+            logger.exception('准备异常退出报告失败')
 
     def _run_bot(self, refresh_count, buy_count, natural_refresh=False):
         with log_session(self.name):
@@ -3197,7 +3547,7 @@ class SessionView:
                 self.log(self._format_stats_summary("자동화 중지" if has_error else "✅ 자동화 완료", final_stats))
             except Exception as e:
                 has_error = True
-                logger.error("봇 실행 중 오류: %s", e, exc_info=True)
+                logger.error('机器人运行出错: %s', e, exc_info=True)
                 self._save_failure_report({'status': 'failed', 'reason': str(e)})
                 if not self.app.is_closing:
                     self.root.after(0, lambda error=str(e): messagebox.showerror(
@@ -3225,7 +3575,7 @@ class SessionView:
                 self.log(self._format_penguin_summary("펭귄 구매 중지" if has_error else "펭귄 구매 완료", final_stats))
             except Exception as e:
                 has_error = True
-                logger.error("펭귄 구매 실행 중 오류: %s", e, exc_info=True)
+                logger.error('执行企鹅购买时出错: %s', e, exc_info=True)
                 self._save_failure_report({'status': 'failed', 'reason': str(e)})
                 if not self.app.is_closing:
                     self.root.after(0, lambda error=str(e): messagebox.showerror(
@@ -3258,7 +3608,7 @@ class SessionView:
                 self.log(self._format_event_summary("이벤트 자동화 중지" if has_error else "이벤트 자동화 종료", final_stats))
             except Exception as e:
                 has_error = True
-                logger.error("이벤트 실행 중 오류: %s", e, exc_info=True)
+                logger.error('执行事件时出错: %s', e, exc_info=True)
                 self._save_failure_report({"status": "failed", "reason": str(e)})
                 self._event_status_raw = "실행 오류"
                 if not self.app.is_closing:
@@ -3284,6 +3634,8 @@ class SessionView:
                 self._update_chaos_pause_controls()
             elif self.current_mode == "event":
                 self._update_event_stats(stats)
+            elif self.current_mode == "arena":
+                self._update_arena_stats(stats)
             else:
                 self._update_stats(stats)
 
@@ -3352,6 +3704,10 @@ class SessionView:
                     self._event_status_raw = "대기 중"
                     self.event_status_label.config(text=i18n.tr(self._event_status_raw))
                     self.log(self._format_event_summary("이벤트 자동화 중지", stats))
+                elif self.current_mode == "arena":
+                    self._arena_status_raw = "已停止"
+                    self.arena_status_label.config(text=self._arena_status_raw)
+                    self.log(self._format_arena_summary("竞技场清票已停止", stats))
                 elif stats.get("total_refreshes", 0) > 0:
                     self.log(self._format_stats_summary("⛔ 자동화 중지", stats))
                 else:
@@ -3364,6 +3720,7 @@ class SessionView:
             "penguin": "penguin_sound_var",
             "chaos": "chaos_sound_var",
             "event": "event_sound_var",
+            "arena": "arena_sound_var",
         }.get(target)
         if not var_name:
             return True
@@ -3416,7 +3773,7 @@ class SessionView:
             if self.adb_controller:
                 self.adb_controller.disconnect()
                 self.adb_controller = None
-                logger.info("앱 종료 - 이 세션의 ADB 장치 연결을 해제했습니다.")
+                logger.info("应用退出 - 已断开此会话的 ADB 连接。")
 
     def _disconnect_device(self):
         if self.backend_type_var.get() == "stove":
@@ -3451,7 +3808,7 @@ class SessionView:
             self.current_mode = None
             self._set_connection_status("● 연결 안됨", "#E53935")
             self._sync_connected_controls(connected=False)
-            self.log("✅ ADB 연결이 해제되었습니다.")
+            self.log("✅ 已断开 ADB 连接。")
 
     def _sync_connected_controls(self, connected: bool) -> None:
         if not self._ui_initialized:
@@ -3509,6 +3866,13 @@ class SessionView:
                 combo.config(state=tk.DISABLED if running else "readonly")
             for control in self.chaos_event_controls:
                 control.config(state=state)
+        elif tab_id == "arena":
+            self.arena_start_btn.config(state=ready_state)
+            self.arena_stop_btn.config(state=tk.NORMAL if running and self.current_mode == "arena" else tk.DISABLED)
+            self.arena_preset_entry.config(state=state)
+            self.arena_max_battles_entry.config(state=state)
+            self.arena_sound_checkbox.config(state=state)
+            self.arena_friend_flags_checkbox.config(state=state)
         elif tab_id == "event":
             self.event_start_btn.config(state=ready_state)
             self.event_stop_btn.config(state=tk.NORMAL if running and self.current_mode == "event" else tk.DISABLED)
@@ -3753,8 +4117,8 @@ class SessionView:
 
             try:
                 logger.info("=" * 60)
-                logger.info("🔍 이미지 매칭 테스트 시작")
-                logger.info("📄 테스트 이미지: %s", Path(image_path).name)
+                logger.info('🔍 图像匹配测试开始')
+                logger.info('📄 测试图像: %s', Path(image_path).name)
                 logger.info("=" * 60)
 
                 self.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -3764,13 +4128,13 @@ class SessionView:
                 ))
                 screenshot_path = diagnostic_dir / "screenshot.png"
                 if not self.adb_controller.screenshot(str(screenshot_path)):
-                    logger.error("❌ 스크린샷 캡처에 실패하여 이미지 매칭 테스트를 중단합니다.")
+                    logger.error('❌ 截图失败，停止图像匹配测试。')
                     return
-                logger.info("📸 스크린샷 저장: %s", screenshot_path)
+                logger.info('📸 截图保存: %s', screenshot_path)
 
                 screenshot = read_image(str(screenshot_path))
                 if screenshot is None:
-                    logger.error("❌ 스크린샷을 로드할 수 없습니다.")
+                    logger.error('❌ 无法加载截图。')
                     return
 
                 template_path = diagnostic_dir / ("template" + Path(image_path).suffix)
@@ -3778,19 +4142,19 @@ class SessionView:
                 matcher = ImageMatcher()
                 template = matcher.load_template(image_path)
                 if template is None:
-                    logger.error("❌ 테스트 이미지를 로드할 수 없습니다: %s", image_path)
+                    logger.error('❌ 无法加载测试图像: %s', image_path)
                     return
 
                 if template.shape[2] == 4:
                     cv2.imencode('.png', template)[1].tofile(str(diagnostic_dir / 'masked_template.png'))
-                    logger.info("문자 제외 마스크를 적용합니다. masked_template.png에서 비교 영역을 확인하세요.")
+                    logger.info('应用排除字符的遮罩。请在 masked_template.png 中确认比较区域。')
 
-                logger.info("✅ 스크린샷 크기: %s", screenshot.shape)
-                logger.info("✅ 템플릿 크기: %s", template.shape)
-                logger.info("📁 진단 파일 보관: %s (원본 화면 및 사용한 템플릿)", diagnostic_dir)
+                logger.info('✅ 截图尺寸: %s', screenshot.shape)
+                logger.info('✅ 模板尺寸: %s', template.shape)
+                logger.info('📁 诊断文件已归档: %s (原始画面及所用模板)', diagnostic_dir)
                 if (template.shape[0] > screenshot.shape[0]
                         or template.shape[1] > screenshot.shape[1]):
-                    logger.error("❌ 템플릿이 스크린샷보다 큽니다. 해상도와 템플릿 크기를 확인하세요.")
+                    logger.error('❌ 模板大于截图。请检查分辨率和模板尺寸。')
                     return
                 image_filename = Path(image_path).stem.lower()
                 current_threshold = 0.8
@@ -3814,28 +4178,28 @@ class SessionView:
                     current_threshold = float(self.refresh_button_threshold.get()) / 100.0
                     threshold_name = "갱신 버튼"
 
-                logger.info("📊 현재 임계값 (%s): %s%%", threshold_name, int(current_threshold * 100))
+                logger.info('📊 当前阈值 (%s): %s%%', threshold_name, int(current_threshold * 100))
                 quantity_button = image_filename.startswith('purchase_button')
                 if quantity_button:
-                    logger.info("구입 버튼은 색상 대신 모양 점수를 표시합니다. 실제 구매 가능·완료 판정에는 수량과 같은 상품 확인을 함께 사용합니다.")
+                    logger.info('购买按钮显示形状评分而非颜色。实际判断是否可购买或已完成时，会同时使用数量和同商品确认。')
                 result = matcher.match_template(screenshot, template, shape_only=quantity_button)
                 _, max_val, _, max_loc = cv2.minMaxLoc(result)
-                logger.info("🔍 다양한 임계값 테스트 결과:")
+                logger.info('🔍 多种阈值测试结果:')
                 for threshold in [0.99, 0.95, 0.92, 0.90, 0.85, 0.80, 0.75, 0.70]:
                     if max_val >= threshold:
-                        logger.info("  ✅ 임계값 %s%%: 매칭 성공! (신뢰도: %.4f, 위치: %s)", int(threshold * 100), max_val, max_loc)
+                        logger.info('  ✅ 阈值 %s%%：匹配成功！(置信度: %.4f, 位置: %s)', int(threshold * 100), max_val, max_loc)
                     else:
-                        logger.info("  ❌ 임계값 %s%%: 매칭 실패 (최대 신뢰도: %.4f)", int(threshold * 100), max_val)
-                logger.info("📈 최대 매칭 신뢰도: %.4f (%s%%)", max_val, int(max_val * 100))
+                        logger.info('  ❌ 阈值 %s%%：匹配失败 (最大置信度: %.4f)', int(threshold * 100), max_val)
+                logger.info('📈 最大匹配置信度: %.4f (%s%%)', max_val, int(max_val * 100))
                 if max_val >= current_threshold:
-                    logger.info("✅ 현재 임계값(%s%%)으로 매칭 성공!", int(current_threshold * 100))
-                    logger.info("📍 매칭 위치: %s", max_loc)
+                    logger.info('✅ 以当前阈值(%s%%)匹配成功！', int(current_threshold * 100))
+                    logger.info('📍 匹配位置: %s', max_loc)
                 else:
-                    logger.warning("❌ 현재 임계값(%s%%)으로 매칭 실패", int(current_threshold * 100))
+                    logger.warning('❌ 以当前阈值(%s%%)匹配失败', int(current_threshold * 100))
                     logger.warning("💡 %s", matching_failure_guidance(max_val))
                 logger.info("=" * 60)
             except Exception as e:
-                logger.error("테스트 중 오류 발생: %s", e, exc_info=True)
+                logger.error('测试时发生错误: %s', e, exc_info=True)
             finally:
                 trim_records(self.runtime_dir, 'image_test')
 
@@ -3872,7 +4236,7 @@ class SecretShopGUI:
 
         self._apply_modern_style()
         self._apply_window_icon()
-        self.root_container = ttk.Frame(self.root, style="Root.TFrame", padding=(12, 12, 12, 12))
+        self.root_container = ttk.Frame(self.root, style="Root.TFrame", padding=(16, 14, 16, 14))
         self.root_container.pack(fill=tk.BOTH, expand=True)
 
         self.notebook = ttk.Notebook(self.root_container)
@@ -3885,7 +4249,7 @@ class SecretShopGUI:
         github_kwargs = {
             "text": "GitHub",
             "command": self._open_github_page,
-            "style": "GitHub.TButton",
+            "style": "TButton",
             "cursor": "hand2",
         }
         if self.github_icon_image is not None:
@@ -3898,7 +4262,7 @@ class SecretShopGUI:
             self.header_actions,
             text=i18n.tr("제작자 후원 · Buy Me a Coffee"),
             command=self._open_support_page,
-            style="Support.TButton",
+            style="Accent.TButton",
             cursor="hand2",
         )
         self.support_button.pack(side=tk.LEFT)
@@ -3940,7 +4304,7 @@ class SecretShopGUI:
         self.lang_button = ttk.Menubutton(
             self.header_actions,
             text=i18n.get_language_button_text(),
-            style="Language.TMenubutton",
+            style="TMenubutton",
             cursor="hand2",
         )
         self.language_menu = tk.Menu(self.lang_button, tearoff=False)
@@ -3975,7 +4339,7 @@ class SecretShopGUI:
         if lang not in i18n.SUPPORTED_LANGUAGES or lang == i18n.get_language():
             return
         i18n.set_language(lang)
-        logger.info("언어가 변경되었습니다: %s", lang)
+        logger.info("界面语言已切换为: %s", lang)
 
     def _restore_active_session_tab(self):
         try:
@@ -3986,7 +4350,7 @@ class SecretShopGUI:
                     self.notebook.select(session.frame)
                     break
         except Exception:
-            logger.exception("마지막 선택 세션 복원 실패")
+            logger.exception('恢复上次选择的会话失败')
 
     def _save_active_session_tab(self, *, force: bool = False):
         if getattr(self, "_restoring_session_tabs", False) or not hasattr(self, "sessions"):
@@ -4001,7 +4365,7 @@ class SecretShopGUI:
                     self._last_saved_active_session = session.session_id
                     break
         except Exception:
-            logger.exception("마지막 선택 세션 저장 실패")
+            logger.exception('保存上次选择的会话失败')
 
     def _on_main_tab_changed(self, _event=None):
         if hasattr(self, "header_actions"):
@@ -4031,7 +4395,7 @@ class SecretShopGUI:
             try:
                 self.root.iconbitmap(default=str(taskbar_icon_path))
             except Exception as exc:
-                logger.warning("기본 창 아이콘을 적용하지 못했습니다: %s", exc)
+                logger.warning('未能应用默认窗口图标: %s', exc)
 
         self.window_icon_image = load_window_icon_image(taskbar_icon_path)
         if self.window_icon_image is None:
@@ -4039,290 +4403,216 @@ class SecretShopGUI:
         try:
             self.root.iconphoto(True, self.window_icon_image)
         except Exception as exc:
-            logger.warning("창 아이콘을 적용하지 못했습니다: %s", exc)
+            logger.warning('应用窗口图标失败: %s', exc)
 
     def _apply_modern_style(self):
+        """Clam 扁平主题：轻量、无渐变，不依赖 sv-ttk 的图片重绘。"""
         style = ttk.Style(self.root)
         if "clam" in style.theme_names():
             style.theme_use("clam")
 
         colors = {
-            "bg": "#efe7dc",
-            "surface": "#fbf6ee",
-            "surface_alt": "#f6efe6",
-            "ink": "#2f261f",
-            "muted": "#776554",
-            "line": "#d8c7b3",
-            "accent": "#7a5c3e",
-            "accent_hover": "#8c6b4a",
-            "accent_soft": "#e8dbc8",
-            "success": "#4f6f52",
-            "warning": "#b77932",
+            "bg": "#f5f6f8",
+            "surface": "#ffffff",
+            "surface_alt": "#f9fafb",
+            "ink": "#1f2328",
+            "muted": "#6b7280",
+            "faint": "#9ca3af",
+            "line": "#e5e7eb",
+            "line_strong": "#d1d5db",
+            "accent": "#2563eb",
+            "accent_hover": "#1d4ed8",
+            "accent_soft": "#eff6ff",
+            "success": "#16a34a",
+            "warning": "#d97706",
         }
         self.palette = colors
+        font_main = ("PingFang SC", 12)
+        font_bold = ("PingFang SC", 12, "bold")
+        font_small = ("PingFang SC", 11)
 
-        font_main = ("맑은 고딕", 10)
-        font_bold = ("맑은 고딕", 10, "bold")
-        style.configure(".", font=font_main, background=colors["bg"], foreground=colors["ink"])
         self.root.configure(background=colors["bg"])
         self.root.option_add("*Font", font_main)
+        self.root.option_add("*TCombobox*Listbox.font", font_main)
+        self.root.option_add("*TCombobox*Listbox.background", colors["surface"])
+        self.root.option_add("*TCombobox*Listbox.foreground", colors["ink"])
+        self.root.option_add("*TCombobox*Listbox.selectBackground", colors["accent_soft"])
+        self.root.option_add("*TCombobox*Listbox.selectForeground", colors["ink"])
 
+        style.configure(".", font=font_main, foreground=colors["ink"], background=colors["bg"])
+        # 页面底色由 App/Root.TFrame 与两个顶级滚动容器负责；普通 TFrame 是在卡片内部的，用白底。
+        style.configure("TFrame", background=colors["surface"])
         style.configure("Root.TFrame", background=colors["bg"])
-        style.configure("Root.TLabel", background=colors["bg"], foreground=colors["ink"])
         style.configure("App.TFrame", background=colors["bg"])
         style.configure("CardInner.TFrame", background=colors["surface"])
+        style.configure("Card.TFrame", background=colors["surface"], relief="solid", borderwidth=1,
+                        bordercolor=colors["line"], lightcolor=colors["line"], darkcolor=colors["line"])
 
-        style.configure("Badge.TLabel", background=colors["accent_soft"], foreground=colors["accent"], font=font_bold, padding=(12, 5))
-        style.configure("StatusMuted.TLabel", background=colors["surface"], foreground=colors["muted"], font=font_main)
-        style.configure("StatusInline.TLabel", background=colors["surface"], foreground=colors["muted"], font=("맑은 고딕", 9))
-        style.configure("StatValue.TLabel", background=colors["surface"], foreground=colors["accent"], font=("Georgia", 12, "bold"))
+        card_lf = dict(background=colors["surface"], relief="flat", borderwidth=1,
+                       bordercolor=colors["line"], lightcolor=colors["surface"], darkcolor=colors["surface"],
+                       labelanchor="nw", labelmargins=(0, 0, 0, 0))
+        style.configure("TLabelframe", **card_lf)
+        style.configure("Card.TLabelframe", **card_lf)
+        style.configure("TLabelframe.Label", background=colors["surface"], foreground="#374151",
+                        font=font_bold, padding=(0, 0, 0, 6))
 
         style.configure("TLabel", background=colors["surface"], foreground=colors["ink"])
-        style.configure("TFrame", background=colors["bg"])
-        style.configure(
-            "Card.TFrame",
-            background=colors["surface"],
-            bordercolor=colors["line"],
-            borderwidth=1,
-            relief="solid",
-        )
-        style.configure(
-            "Card.TLabelframe",
-            background=colors["surface"],
-            bordercolor=colors["line"],
-            borderwidth=1,
-            relief="solid",
-        )
-        style.configure(
-            "Card.TLabelframe.Label",
-            background=colors["surface"],
-            foreground=colors["accent"],
-            font=("맑은 고딕", 10, "bold"),
-        )
-        style.configure("TLabelframe", background=colors["surface"], bordercolor=colors["line"], borderwidth=1, relief="solid")
-        style.configure("TLabelframe.Label", background=colors["surface"], foreground=colors["accent"], font=("맑은 고딕", 10, "bold"))
+        style.configure("Root.TLabel", background=colors["bg"], foreground=colors["ink"])
+        style.configure("StatusMuted.TLabel", background=colors["surface"], foreground=colors["muted"], font=font_small)
+        style.configure("StatusInline.TLabel", background=colors["surface"], foreground=colors["muted"], font=font_small)
+        style.configure("StatValue.TLabel", background=colors["surface"], foreground=colors["accent"], font=("PingFang SC", 18, "bold"))
+        style.configure("Badge.TLabel", background=colors["accent_soft"], foreground=colors["accent"], font=("PingFang SC", 10, "bold"), padding=(10, 4))
 
-        style.configure("TNotebook", background=colors["bg"], borderwidth=0, tabmargins=(0, 0, 0, 0))
-        style.configure(
-            "TNotebook.Tab",
-            background=colors["surface_alt"],
-            foreground=colors["muted"],
-            padding=(14, 6),
-            borderwidth=0,
-        )
-        style.map(
-            "TNotebook.Tab",
-            background=[
-                ("disabled", colors["bg"]),
-                ("selected", colors["surface"]),
-                ("active", colors["accent_soft"]),
-            ],
-            foreground=[
-                ("disabled", "#b8aa9b"),
-                ("selected", colors["accent"]),
-                ("active", colors["ink"]),
-            ],
-            padding=[("selected", (20, 10)), ("!selected", (14, 6))],
-            font=[("selected", ("맑은 고딕", 10, "bold")), ("!selected", ("맑은 고딕", 9))],
-        )
+        # 按钮：实心或细描边，去掉 clam 默认的立体高光。
+        btn = dict(background=colors["surface"], foreground=colors["ink"], bordercolor=colors["line_strong"],
+                   lightcolor=colors["line_strong"], darkcolor=colors["line_strong"], relief="solid",
+                   borderwidth=1, padding=(14, 7), font=font_bold, focuscolor=colors["surface"])
+        style.configure("TButton", **btn)
+        style.map("TButton",
+                  background=[("disabled", colors["surface_alt"]), ("pressed", "#eef0f3"), ("active", "#f3f4f6")],
+                  foreground=[("disabled", colors["faint"])],
+                  bordercolor=[("disabled", colors["line"]), ("active", colors["line_strong"])],
+                  lightcolor=[("disabled", colors["line"]), ("active", colors["line_strong"])],
+                  darkcolor=[("disabled", colors["line"]), ("active", colors["line_strong"])])
+        accent_btn = dict(background=colors["accent"], foreground="#ffffff", bordercolor=colors["accent"],
+                          lightcolor=colors["accent"], darkcolor=colors["accent"], relief="solid",
+                          borderwidth=1, padding=(16, 7), font=font_bold, focuscolor=colors["accent"])
+        style.configure("Accent.TButton", **accent_btn)
+        style.map("Accent.TButton",
+                  background=[("disabled", "#e5e7eb"), ("pressed", "#1e40af"), ("active", colors["accent_hover"])],
+                  foreground=[("disabled", colors["faint"])],
+                  bordercolor=[("disabled", "#e5e7eb"), ("pressed", "#1e40af"), ("active", colors["accent_hover"])],
+                  lightcolor=[("disabled", "#e5e7eb"), ("pressed", "#1e40af"), ("active", colors["accent_hover"])],
+                  darkcolor=[("disabled", "#e5e7eb"), ("pressed", "#1e40af"), ("active", colors["accent_hover"])])
+        style.configure("TMenubutton", arrowcolor=colors["muted"], **btn)
+        style.map("TMenubutton", background=[("active", "#f3f4f6"), ("pressed", "#eef0f3")],
+                  bordercolor=[("active", colors["line_strong"])], lightcolor=[("active", colors["line_strong"])],
+                  darkcolor=[("active", colors["line_strong"])], arrowcolor=[("active", colors["ink"])])
 
-        style.configure(
-            "TButton",
-            background=colors["surface_alt"],
-            foreground=colors["ink"],
-            bordercolor=colors["line"],
-            borderwidth=1,
-            focusthickness=0,
-            padding=(11, 6),
-        )
-        style.map(
-            "TButton",
-            background=[("active", colors["surface"]), ("disabled", colors["surface_alt"])],
-            foreground=[("disabled", "#a79888")],
-            bordercolor=[("active", colors["accent_soft"])],
-        )
-        support_bg = "#45382d"
-        support_hover = "#59493b"
-        style.configure(
-            "Support.TButton",
-            background=support_bg,
-            foreground="#ffffff",
-            bordercolor=support_bg,
-            lightcolor=support_bg,
-            darkcolor=support_bg,
-            borderwidth=1,
-            focusthickness=0,
-            font=("맑은 고딕", 9, "bold"),
-            padding=(10, 4),
-        )
-        style.map(
-            "Support.TButton",
-            background=[("active", support_hover), ("disabled", colors["surface_alt"])],
-            foreground=[("disabled", "#a79888"), ("active", "#ffffff")],
-            bordercolor=[("active", support_hover), ("disabled", colors["line"])],
-            lightcolor=[("active", support_hover)],
-            darkcolor=[("active", support_hover)],
-        )
-        github_bg = "#24292f"
-        github_hover = "#32383f"
-        style.configure(
-            "GitHub.TButton",
-            background=github_bg,
-            foreground="#ffffff",
-            bordercolor=github_bg,
-            lightcolor=github_bg,
-            darkcolor=github_bg,
-            borderwidth=1,
-            focusthickness=0,
-            font=("맑은 고딕", 9, "bold"),
-            padding=(10, 4),
-        )
-        style.map(
-            "GitHub.TButton",
-            background=[("active", github_hover), ("disabled", colors["surface_alt"])],
-            foreground=[("disabled", "#a79888"), ("active", "#ffffff")],
-            bordercolor=[("active", github_hover), ("disabled", colors["line"])],
-            lightcolor=[("active", github_hover)],
-            darkcolor=[("active", github_hover)],
-        )
-        lang_bg = "#35302c"
-        lang_hover = "#4a443e"
-        style.configure(
-            "Language.TMenubutton",
-            background=lang_bg,
-            foreground="#ffffff",
-            arrowcolor="#ffffff",
-            bordercolor=lang_bg,
-            lightcolor=lang_bg,
-            darkcolor=lang_bg,
-            borderwidth=1,
-            focusthickness=0,
-            font=("맑은 고딕", 9, "bold"),
-            padding=(10, 4),
-        )
-        style.map(
-            "Language.TMenubutton",
-            background=[("active", lang_hover), ("disabled", colors["surface_alt"])],
-            foreground=[("disabled", "#a79888"), ("active", "#ffffff")],
-            bordercolor=[("active", lang_hover), ("disabled", colors["line"])],
-            lightcolor=[("active", lang_hover)],
-            darkcolor=[("active", lang_hover)],
-        )
-        style.configure(
-            "Accent.TButton",
-            background=colors["accent"],
-            foreground="#fffaf3",
-            bordercolor=colors["accent"],
-            padding=(13, 7),
-        )
-        style.map(
-            "Accent.TButton",
-            background=[("active", colors["accent_hover"]), ("disabled", "#b8aa9b")],
-            foreground=[("disabled", "#f7f1e8")],
-            bordercolor=[("active", colors["accent_hover"])],
-        )
-        style.configure(
-            "Secondary.TButton",
-            background=colors["surface_alt"],
-            foreground=colors["ink"],
-            bordercolor=colors["line"],
-            padding=(11, 7),
-        )
-        style.map(
-            "Secondary.TButton",
-            background=[("active", colors["accent_soft"]), ("disabled", colors["surface_alt"])],
-            foreground=[("disabled", "#a79888")],
-        )
-
-        style.configure(
-            "TEntry",
-            fieldbackground="#fffdf9",
-            background="#fffdf9",
-            foreground=colors["ink"],
-            insertcolor=colors["ink"],
-            bordercolor=colors["line"],
-            lightcolor=colors["line"],
-            darkcolor=colors["line"],
-            padding=6,
-        )
-        style.configure(
-            "TCombobox",
-            fieldbackground="#fffdf9",
-            background="#fffdf9",
-            foreground=colors["ink"],
-            bordercolor=colors["line"],
-            lightcolor=colors["line"],
-            darkcolor=colors["line"],
-            padding=6,
-            arrowsize=14,
-        )
-        style.map(
-            "TCombobox",
-            fieldbackground=[("readonly", "#fffdf9"), ("disabled", colors["surface_alt"])],
-            background=[("readonly", "#fffdf9"), ("disabled", colors["surface_alt"])],
-            foreground=[("disabled", "#a79888")],
-        )
-
-        # Checkbutton 커스텀 인디케이터 (체크 시 clam 기본 'X' 대신 꽉찬 검정 네모 적용)
-        self._checkbox_images = self._create_checkbox_indicators(colors)
+        # 输入框
+        entry = dict(fieldbackground=colors["surface"], foreground=colors["ink"], bordercolor=colors["line"],
+                     lightcolor=colors["line"], darkcolor=colors["line"], insertcolor=colors["ink"],
+                     padding=(9, 6), relief="flat", borderwidth=1)
+        style.configure("TEntry", **entry)
+        style.map("TEntry", bordercolor=[("focus", colors["accent"])], lightcolor=[("focus", colors["accent"])],
+                  darkcolor=[("focus", colors["accent"])],
+                  fieldbackground=[("disabled", colors["surface_alt"]), ("readonly", colors["surface_alt"])])
+        style.configure("TCombobox", **entry, arrowsize=14, arrowcolor=colors["muted"], background=colors["surface"])
+        style.map("TCombobox", fieldbackground=[("readonly", colors["surface"]), ("disabled", colors["surface_alt"])],
+                  foreground=[("disabled", colors["faint"])],
+                  bordercolor=[("focus", colors["accent"])], lightcolor=[("focus", colors["accent"])],
+                  darkcolor=[("focus", colors["accent"])], arrowcolor=[("active", colors["ink"])])
         try:
-            style.element_create(
-                "SquareCheck.indicator",
-                "image",
-                self._checkbox_images["off"],
-                ("disabled selected", self._checkbox_images["on_disabled"]),
-                ("disabled", self._checkbox_images["off_disabled"]),
-                ("active selected", self._checkbox_images["on_active"]),
-                ("active !selected", self._checkbox_images["off_active"]),
-                ("selected", self._checkbox_images["on"]),
-                padding=(0, 0, 5, 0),
-            )
-            style.layout(
-                "TCheckbutton",
-                [
-                    (
-                        "Checkbutton.padding",
-                        {
-                            "sticky": "nswe",
-                            "children": [
-                                ("SquareCheck.indicator", {"side": "left", "sticky": ""}),
-                                (
-                                    "Checkbutton.focus",
-                                    {
-                                        "side": "left",
-                                        "sticky": "w",
-                                        "children": [("Checkbutton.label", {"sticky": "nswe"})],
-                                    },
-                                ),
-                            ],
-                        },
-                    )
-                ],
-            )
-        except Exception as exc:
-            logger.warning("체크박스 인디케이터 스타일 적용 실패: %s", exc)
+            style.configure("TSpinbox", **entry, arrowsize=12, arrowcolor=colors["muted"])
+        except Exception:
+            pass
 
-        style.configure("TCheckbutton", background=colors["surface"], foreground=colors["ink"])
+        # 自绘复选框/单选图标（系统 clam 的选中态是蓝色叉号，很土）。
+        def indicator(kind: str, radio: bool = False):
+            size, scale = 18, 4
+            n = size * scale
+            im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            if kind == "off":
+                fill, outline = "#ffffff", "#cbd5e1"
+            elif kind == "off_active":
+                fill, outline = "#ffffff", colors["accent"]
+            elif kind == "off_disabled":
+                fill, outline = colors["surface_alt"], colors["line"]
+            elif kind in ("on", "on_active") and radio:
+                fill, outline = "#ffffff", colors["accent"]
+            elif kind in ("on", "on_active"):
+                fill, outline = colors["accent"], colors["accent"]
+            else:
+                fill, outline = "#e5e7eb", "#e5e7eb"
+            box = [scale, scale, n - scale, n - scale]
+            if radio:
+                d.ellipse(box, fill=fill, outline=outline, width=scale)
+                if kind in ("on", "on_active"):
+                    d.ellipse([5 * scale, 5 * scale, n - 5 * scale, n - 5 * scale], fill=colors["accent"])
+            else:
+                d.rounded_rectangle(box, radius=4 * scale, fill=fill, outline=outline, width=scale)
+                if kind in ("on", "on_active"):
+                    w = 2 * scale
+                    pts = [(5.0 * scale, 9.2 * scale), (8.0 * scale, 12.2 * scale), (13.2 * scale, 6.0 * scale)]
+                    d.line(pts, fill="#ffffff", width=w, joint="curve")
+                    for x, y in pts:
+                        d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill="#ffffff")
+            im = im.resize((size, size), Image.LANCZOS)
+            out = Image.new("RGBA", (size + 8, size), (0, 0, 0, 0))
+            out.paste(im, (0, 0))
+            return ImageTk.PhotoImage(out)
+
+        check_kinds = ("off", "off_active", "off_disabled", "on", "on_active", "on_disabled")
+        radio_kinds = ("off", "off_active", "off_disabled", "on", "on_active")
+        checks = {k: indicator(k) for k in check_kinds}
+        radios = {k: indicator(k, radio=True) for k in radio_kinds}
+        self._indicator_images = list(checks.values()) + list(radios.values())
+        style.element_create("Modern.Checkbutton.indicator", "image", checks["off"],
+                             ("disabled", checks["off_disabled"]), ("selected", checks["on"]),
+                             ("active", checks["off_active"]), ("selected active", checks["on_active"]),
+                             ("selected disabled", checks["on_disabled"]))
+        style.layout("TCheckbutton", [("Checkbutton.padding", {"sticky": "nswe", "children": [
+            ("Modern.Checkbutton.indicator", {"side": "left", "sticky": ""}),
+            ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [
+                ("Checkbutton.label", {"sticky": "nswe"})]})]})])
+        style.element_create("Modern.Radiobutton.indicator", "image", radios["off"],
+                             ("disabled", radios["off_disabled"]), ("selected", radios["on"]),
+                             ("active", radios["off_active"]), ("selected active", radios["on_active"]))
+        style.layout("TRadiobutton", [("Radiobutton.padding", {"sticky": "nswe", "children": [
+            ("Modern.Radiobutton.indicator", {"side": "left", "sticky": ""}),
+            ("Radiobutton.focus", {"side": "left", "sticky": "w", "children": [
+                ("Radiobutton.label", {"sticky": "nswe"})]})]})])
+        for name in ("TCheckbutton", "TRadiobutton"):
+            style.configure(name, background=colors["surface"], foreground=colors["ink"], font=font_main,
+                            focuscolor=colors["surface"], padding=(0, 2))
+            style.map(name, background=[("active", colors["surface"])], foreground=[("disabled", colors["faint"])])
+
+        # 标签页：纯文字，无边框/下划线，选中项浅蓝底蓝字。
+        style.configure("TNotebook", background=colors["bg"], borderwidth=0, tabmargins=(0, 4, 0, 0))
+        style.layout("TNotebook.Tab", [("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [
+            ("Notebook.label", {"sticky": "nswe"})]})])
+        style.configure("TNotebook.Tab", background=colors["bg"], foreground=colors["muted"], font=font_bold,
+                        padding=(16, 9), borderwidth=0, focuscolor=colors["bg"])
+        style.map("TNotebook.Tab",
+                  background=[("selected", colors["accent_soft"]), ("active", "#eceef1")],
+                  foreground=[("selected", colors["accent"]), ("active", colors["ink"])])
+
+        # 细滚动条，去掉上下箭头。
+        for orient, prefix in (("vertical", "Vertical"), ("horizontal", "Horizontal")):
+            name = f"{prefix}.TScrollbar"
+            style.layout(name, [(f"{prefix}.Scrollbar.trough", {
+                "sticky": "ns" if orient == "vertical" else "ew",
+                "children": [(f"{prefix}.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
+            style.configure(name, troughcolor=colors["bg"], background="#cbd5e1", bordercolor=colors["bg"],
+                            lightcolor="#cbd5e1", darkcolor="#cbd5e1", arrowcolor=colors["bg"], gripcount=0,
+                            borderwidth=0, relief="flat")
+            style.map(name, background=[("active", "#94a3b8"), ("pressed", "#64748b")])
+        style.configure("TScrollbar", troughcolor=colors["bg"], background="#cbd5e1", bordercolor=colors["bg"],
+                        lightcolor="#cbd5e1", darkcolor="#cbd5e1", gripcount=0, borderwidth=0, relief="flat")
+        style.configure("TSeparator", background=colors["line"])
+        style.configure("TPanedwindow", background=colors["bg"])
+        style.configure("Sash", sashthickness=6, gripcount=0, background=colors["line"])
 
     def _create_checkbox_indicators(self, colors):
+        """保留旧接口供主题测试使用；返回扁平主题复选框图标。"""
         def _make_square(fill_color, outline_color, size=13, is_checked=False, inner_color=None):
             im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
             d = ImageDraw.Draw(im)
             d.rectangle([0, 0, size - 1, size - 1], fill=fill_color, outline=outline_color, width=1)
             if is_checked:
-                # 테두리 안쪽에 1px 여백을 두고 내부 네모를 채워 체크된 느낌 연출
                 margin = 2
                 inner_fill = inner_color or outline_color
                 d.rectangle([margin, margin, size - 1 - margin, size - 1 - margin], fill=inner_fill)
             return ImageTk.PhotoImage(im)
 
         return {
-            "off": _make_square(colors.get("surface", "#ffffff"), colors.get("muted", "#776554")),
-            "on": _make_square(colors.get("surface", "#ffffff"), colors.get("ink", "#2f261f"), is_checked=True, inner_color="#1a1a1a"),
-            "off_active": _make_square("#fdfbf7", colors.get("ink", "#2f261f")),
-            "on_active": _make_square("#fdfbf7", colors.get("ink", "#2f261f"), is_checked=True, inner_color="#000000"),
-            "off_disabled": _make_square(colors.get("surface_alt", "#f6efe6"), colors.get("line", "#c4b5a5")),
-            "on_disabled": _make_square(colors.get("surface_alt", "#f6efe6"), colors.get("line", "#c4b5a5"), is_checked=True, inner_color=colors.get("muted", "#8c7b6c")),
+            "off": _make_square(colors.get("surface", "#ffffff"), colors.get("muted", "#6b7280")),
+            "on": _make_square(colors.get("surface", "#ffffff"), colors.get("ink", "#111827"), is_checked=True, inner_color=colors["accent"]),
+            "off_active": _make_square("#f9fafb", colors.get("ink", "#111827")),
+            "on_active": _make_square("#f9fafb", colors.get("ink", "#111827"), is_checked=True, inner_color=colors["accent"]),
+            "off_disabled": _make_square(colors.get("surface_alt", "#f9fafb"), colors.get("line", "#e5e7eb")),
+            "on_disabled": _make_square(colors.get("surface_alt", "#f9fafb"), colors.get("line", "#e5e7eb"), is_checked=True, inner_color=colors.get("muted", "#6b7280")),
         }
 
     def _cleanup_logs(self, manual=False):
@@ -4359,9 +4649,9 @@ class SecretShopGUI:
             try:
                 result = cleanup_logs(root, clear=manual)
             except Exception:
-                logger.exception("누적 파일 정리 실패")
+                logger.exception('清理累积文件失败')
                 result = CleanupResult(skipped=1)
-            logger.info("누적 파일 정리 완료: %d개, %.1f MiB, 건너뜀 %d개",
+            logger.info("累积文件清理完成: %d 个, %.1f MiB, 跳过 %d 个",
                         result.files, result.bytes_removed / 1024**2, result.skipped)
             if not self.is_closing:
                 self.root.after(0, finish, result)
@@ -4384,9 +4674,9 @@ class SecretShopGUI:
         log_file.parent.mkdir(exist_ok=True)
         file_handler = BotLogHandler(log_file)
         file_handler.addFilter(SessionContextFilter())
-        file_handler.setFormatter(logging.Formatter("%(asctime)s - [%(session_name)s] - %(levelname)s - %(message)s"))
+        file_handler.setFormatter(ChineseLogFormatter())
         root_logger.addHandler(file_handler)
-        logger.info("앱 실행 시작 — 구동 앱 버전: v%s", APP_VERSION)
+        logger.info("应用启动 — 当前版本: v%s", APP_VERSION)
 
     def _default_macro_definition(self):
         return {
@@ -4407,28 +4697,42 @@ class SecretShopGUI:
                 session._sync_release_status()
 
     def _start_release_check(self, manual=False):
+        if not UPDATES_ENABLED:
+            self.release_check_running = False
+            self.release_check_complete = True
+            self.release_check_failed = False
+            self.prerelease_check_failed = False
+            self.release_info = None
+            self.prerelease_info = None
+            self._sync_release_sessions()
+            return
         if self.is_closing or self.release_check_running or self.update_in_progress:
             return
         self.release_check_running = True
         self.release_check_complete = False
         self._sync_release_sessions()
-        logger.info("업데이트 확인 시작 (%s, v%s)", "수동" if manual else "자동", APP_VERSION)
+        logger.info("开始检查更新 (%s, v%s)", "手动" if manual else "自动", APP_VERSION)
         thread = threading.Thread(target=self._load_release_update, daemon=True)
         thread.start()
 
     def _load_settings_update(self):
         updater = RemoteScriptUpdater()
-        config, source = updater.load()
+        if not UPDATES_ENABLED:
+            config, source = updater.load_bundled()
+        else:
+            config, source = updater.load()
         if not config:
-            logger.info("자동 설정 업데이트: 기본 내장값을 사용합니다.")
+            logger.info("自动设置更新: 使用内置默认值。")
             return
         self.root.after(0, lambda: self._apply_settings_update(config, source))
 
     def _load_release_update(self):
+        if not UPDATES_ENABLED:
+            return
         try:
             stable, pre = check_updates()
         except Exception:
-            logger.exception("업데이트 확인 중 예기치 않은 오류")
+            logger.exception('检查更新时发生意外错误')
             stable = pre = ChannelResult(failed=True)
         if not self.is_closing:
             self.root.after(0, self._apply_release_update, stable, pre)
@@ -4456,7 +4760,10 @@ class SecretShopGUI:
             self._updated_settings = None
 
         version = config.get("script_version", config.get("config_version", "unknown"))
-        logger.info("원격 스크립트 동기화 완료 (%s, 버전: %s)", source, version)
+        if not UPDATES_ENABLED:
+            logger.info("更新已禁用：已加载内置配置 (版本: %s)", version)
+        else:
+            logger.info("远程脚本同步完成 (%s, 版本: %s)", source, version)
 
     def _apply_release_update(self, stable, pre):
         if self.is_closing:
@@ -4470,15 +4777,17 @@ class SecretShopGUI:
         self.prerelease_info = pre.update
         self._sync_release_sessions()
 
-        for channel, result in (("릴리즈", stable), ("프리릴리즈", pre)):
+        for channel, result in (("正式版", stable), ("预发布版", pre)):
             if not result.failed:
-                logger.info("%s 확인 완료: %s", channel, result.update.version if result.update else "새 버전 없음")
+                logger.info("%s 检查完成: %s", channel, result.update.version if result.update else "无新版本")
 
         target = stable.update or pre.update
         if target:
             self._request_app_update(target)
 
     def _request_app_update(self, release=None):
+        if not UPDATES_ENABLED:
+            return
         target_release = release if release is not None else getattr(self, "release_info", None)
         if self.is_closing or self.update_in_progress or not target_release:
             return
@@ -4535,7 +4844,7 @@ class SecretShopGUI:
                 lambda text: self.root.after(0, lambda value=text: self.update_status.configure(text=value)))
             self.root.after(0, lambda: self._app_update_downloaded(plan))
         except Exception as exc:
-            logger.exception('앱 업데이트 준비 실패')
+            logger.exception('准备应用更新失败')
             self.root.after(0, lambda error=str(exc): self._app_update_failed(error))
 
     def _app_update_failed(self, error):
@@ -4628,7 +4937,7 @@ class SecretShopGUI:
             self._updated_settings = values
             path.unlink()
         except Exception:
-            logger.exception('업데이트 이전 설정 복원 실패')
+            logger.exception('恢复更新前设置失败')
 
     def _apply_update_settings(self, values):
         for session, saved in zip(self.sessions, values):
@@ -4659,7 +4968,7 @@ class SecretShopGUI:
             if webbrowser.open(GITHUB_URL):
                 return
         except Exception as exc:
-            logger.warning("GitHub 페이지를 열지 못했습니다: %s", exc)
+            logger.warning('无法打开 GitHub 页面: %s', exc)
         messagebox.showerror(
             i18n.tr("GitHub 페이지 열기 실패"),
             i18n.tr(
@@ -4674,7 +4983,7 @@ class SecretShopGUI:
             if webbrowser.open(SUPPORT_URL):
                 return
         except Exception as exc:
-            logger.warning("후원 페이지를 열지 못했습니다: %s", exc)
+            logger.warning('无法打开赞助页面: %s', exc)
         messagebox.showerror(
             i18n.tr("후원 페이지 열기 실패"),
             i18n.tr(
@@ -4691,7 +5000,7 @@ class SecretShopGUI:
         try:
             webbrowser.open(target.url)
         except Exception as exc:
-            logger.error("릴리즈 페이지를 열지 못했습니다: %s", exc)
+            logger.error('无法打开发布页面: %s', exc)
 
     def is_device_in_use(self, device_id, requester):
         for session in self.sessions:
@@ -4732,19 +5041,36 @@ class SecretShopGUI:
         try:
             cleanup_adb = ADBController()
             cleanup_adb.kill_server()
-            logger.info("프로그램 종료 - ADB 서버를 종료했습니다.")
+            logger.info("程序退出 - 已关闭 ADB 服务器。")
         except Exception as e:
-            logger.error("ADB 서버 종료 중 오류: %s", e)
+            logger.error('关闭 ADB 服务器时出错: %s', e)
         self.root.destroy()
 
 
 def run_gui(update_ready=None):
     """GUI 실행"""
     root = tk.Tk()
-    if sv_ttk:
-        sv_ttk.set_theme("light")
     app = SecretShopGUI(root)
     root.after_idle(app._cleanup_logs)
+    _install_ui_watchdog(root)
     if update_ready is not None:
         root.after(500, lambda: Path(update_ready).write_text('ready', encoding='ascii'))
     root.mainloop()
+
+
+def _install_ui_watchdog(root):
+    """Log Tk main-thread stalls; display/streaming lag outside Tk leaves no entry."""
+    last = [time.monotonic()]
+
+    def tick():
+        now = time.monotonic()
+        gap = now - last[0]
+        last[0] = now
+        if gap >= 0.4:
+            logger.warning("UI 主线程卡顿 %.2f 秒", gap)
+        try:
+            root.after(100, tick)
+        except tk.TclError:
+            pass
+
+    root.after(100, tick)

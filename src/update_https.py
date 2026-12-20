@@ -28,10 +28,10 @@ def open_update_url(request: urllib.request.Request, *, timeout: int):
                 and request.get_method() == "GET"
                 and request.full_url.startswith(_RELEASE_PREFIXES)):
             raise
-        logger.info("업데이트 인증서 발급자 확인 실패 (host=%s, code=%s), certifi %s로 재검증",
+        logger.info('检查更新证书颁发者失败 (host=%s, code=%s)，使用 certifi %s 重新验证',
                     request.host, error.verify_code, certifi.__version__)
 
     context = ssl.create_default_context(cafile=certifi.where())
     response = urllib.request.urlopen(request, timeout=timeout, context=context)
-    logger.info("업데이트 인증서 재검증 성공 (host=%s)", request.host)
+    logger.info('更新证书重新验证成功 (host=%s)', request.host)
     return response

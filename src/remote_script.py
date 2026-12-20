@@ -373,6 +373,16 @@ class RemoteScriptUpdater:
         self.cache_path = get_runtime_root() / "updates" / "remote_script_cache.json"
         self.bundled_script_path = get_resource_root() / "remote_script.json"
 
+    def load_bundled(self) -> tuple[Optional[Dict[str, Any]], str]:
+        """只读取随包内置的脚本配置，不发起任何网络请求。"""
+        bundled_data = read_json(self.bundled_script_path)
+        if bundled_data:
+            try:
+                return validate_remote_script(bundled_data), "bundled"
+            except Exception as exc:
+                logger.info('无法使用内置脚本: %s', exc)
+        return None, "default"
+
     def load(self) -> tuple[Optional[Dict[str, Any]], str]:
         urls = SCRIPT_URLS if self.script_url in SCRIPT_URLS else (self.script_url,)
         for url in urls:
@@ -381,24 +391,24 @@ class RemoteScriptUpdater:
                 try:
                     self.save_cache(script)
                 except Exception as exc:
-                    logger.info("원격 스크립트 캐시 저장에 실패했습니다: %s", exc)
+                    logger.info('保存远程脚本缓存失败: %s', exc)
                 return script, "remote"
             except Exception as exc:
-                logger.info("원격 스크립트 동기화를 사용할 수 없습니다: %s; %s", url, exc)
+                logger.info('无法使用远程脚本同步: %s; %s', url, exc)
 
         cached_data = read_json(self.cache_path)
         if cached_data:
             try:
                 return validate_remote_script(cached_data), "cache"
             except Exception as exc:
-                logger.info("캐시된 스크립트를 사용할 수 없습니다: %s", exc)
+                logger.info('无法使用缓存的脚本: %s', exc)
 
         bundled_data = read_json(self.bundled_script_path)
         if bundled_data:
             try:
                 return validate_remote_script(bundled_data), "bundled"
             except Exception as exc:
-                logger.info("내장 스크립트를 사용할 수 없습니다: %s", exc)
+                logger.info('无法使用内置脚本: %s', exc)
 
         return None, "default"
 

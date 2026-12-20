@@ -1908,25 +1908,62 @@
     },
     "event_hero_rank_mark": {
       "file": "images/chaos/node_progression/raw/rest_rank_menu_live.png",
-      "crop": [361, 135, 20, 22],
-      "region": [345, 120, 55, 370],
+      "crop": [
+        361,
+        135,
+        20,
+        22
+      ],
+      "region": [
+        345,
+        120,
+        55,
+        370
+      ],
       "threshold": 0.88,
       "max_color_error": 0.15
     },
     "event_hero_action_dim": {
       "file": "images/chaos/node_progression/raw/event_hero_departure_local_live.png",
-      "crop": [938, 628, 300, 64],
-      "region": [938, 628, 300, 64],
-      "exclude": [[18, 6, 264, 52]],
+      "crop": [
+        938,
+        628,
+        300,
+        64
+      ],
+      "region": [
+        938,
+        628,
+        300,
+        64
+      ],
+      "exclude": [
+        [
+          18,
+          6,
+          264,
+          52
+        ]
+      ],
       "threshold": 0.9,
       "max_color_error": 0.09
     },
     "event_intro_panel": {
       "file": "images/chaos/node_progression/raw/event_intro_issue17.png",
-      "crop": [620, 433, 40, 15],
-      "region": [612, 429, 56, 23],
+      "crop": [
+        620,
+        433,
+        40,
+        15
+      ],
+      "region": [
+        612,
+        429,
+        56,
+        23
+      ],
       "threshold": 0.94,
-      "max_color_error": 0.10
+      "max_color_error": 0.1
     },
     "event_advance": {
       "file": "images/chaos/node_progression/raw/event_magic_result_live.png",
@@ -2032,8 +2069,18 @@
     },
     "defeat_ornament": {
       "file": "images/chaos/node_progression/raw/battle_defeat_live.png",
-      "crop": [478, 150, 76, 112],
-      "region": [466, 138, 100, 136],
+      "crop": [
+        478,
+        150,
+        76,
+        112
+      ],
+      "region": [
+        466,
+        138,
+        100,
+        136
+      ],
       "threshold": 0.9,
       "max_color_error": 0.15
     },
@@ -3273,17 +3320,51 @@
     },
     "event_rank_reward_button": {
       "file": "images/chaos/node_progression/raw/event_rank_reward_live.png",
-      "crop": [535, 454, 210, 54],
-      "region": [535, 454, 210, 54],
-      "exclude": [[18, 8, 174, 38]],
+      "crop": [
+        535,
+        454,
+        210,
+        54
+      ],
+      "region": [
+        535,
+        454,
+        210,
+        54
+      ],
+      "exclude": [
+        [
+          18,
+          8,
+          174,
+          38
+        ]
+      ],
       "threshold": 0.9,
       "max_color_error": 0.055
     },
     "event_reward_continue": {
       "file": "images/chaos/node_progression/raw/event_rank_reward_live.png",
-      "crop": [475, 614, 330, 77],
-      "region": [475, 614, 330, 77],
-      "exclude": [[28, 14, 274, 48]],
+      "crop": [
+        475,
+        614,
+        330,
+        77
+      ],
+      "region": [
+        475,
+        614,
+        330,
+        77
+      ],
+      "exclude": [
+        [
+          28,
+          14,
+          274,
+          48
+        ]
+      ],
       "threshold": 0.9,
       "max_color_error": 0.055
     },
@@ -3323,8 +3404,18 @@
     },
     "rank_result_mark": {
       "file": "images/chaos/node_progression/raw/rank_result_event_live.png",
-      "crop": [893, 220, 21, 24],
-      "region": [710, 205, 320, 50],
+      "crop": [
+        893,
+        220,
+        21,
+        24
+      ],
+      "region": [
+        710,
+        205,
+        320,
+        50
+      ],
       "threshold": 0.88,
       "max_color_error": 0.12
     },
@@ -3857,17 +3948,51 @@
     },
     "consume_confirm_active": {
       "file": "images/chaos/node_progression/raw/event_loot_consume_leaf_selected_live.png",
-      "crop": [472, 636, 336, 68],
-      "region": [472, 636, 336, 68],
-      "exclude": [[32, 8, 272, 48]],
+      "crop": [
+        472,
+        636,
+        336,
+        68
+      ],
+      "region": [
+        472,
+        636,
+        336,
+        68
+      ],
+      "exclude": [
+        [
+          32,
+          8,
+          272,
+          48
+        ]
+      ],
       "threshold": 0.9,
       "max_color_error": 0.09
     },
     "consume_confirm_dim": {
       "file": "images/chaos/node_progression/raw/event_loot_consume_leaf_live.png",
-      "crop": [472, 636, 336, 68],
-      "region": [472, 636, 336, 68],
-      "exclude": [[32, 8, 272, 48]],
+      "crop": [
+        472,
+        636,
+        336,
+        68
+      ],
+      "region": [
+        472,
+        636,
+        336,
+        68
+      ],
+      "exclude": [
+        [
+          32,
+          8,
+          272,
+          48
+        ]
+      ],
       "threshold": 0.9,
       "max_color_error": 0.09
     },
@@ -3958,7 +4083,12 @@
     },
     "battle_loot_icon": {
       "file": "images/chaos/node_progression/templates/battle/loot_icon.png",
-      "crop": [1, 5, 73, 60],
+      "crop": [
+        1,
+        5,
+        73,
+        60
+      ],
       "region": [
         240,
         205,
@@ -4173,6 +4303,42 @@
       ],
       "threshold": 0.9,
       "max_color_error": 0.12
+    },
+    "cn_story_advance": {
+      "file": "images/chaos/node_progression/raw/cn_story_advance_live.png",
+      "crop": [
+        631,
+        691,
+        22,
+        18
+      ],
+      "region": [
+        560,
+        665,
+        160,
+        55
+      ],
+      "threshold": 0.9,
+      "max_color_error": 0.05,
+      "cn_note": "CN client narrative dialogue bottom advance arrow"
+    },
+    "cn_story_skip": {
+      "file": "images/chaos/node_progression/raw/cn_story_skip_live.png",
+      "crop": [
+        1188,
+        20,
+        62,
+        34
+      ],
+      "region": [
+        1140,
+        8,
+        120,
+        60
+      ],
+      "threshold": 0.9,
+      "max_color_error": 0.22,
+      "cn_note": "CN client story top-right skip button text (跳过)"
     }
   },
   "loot_cards": [

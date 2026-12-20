@@ -52,7 +52,7 @@ class BotLogHandler(RotatingFileHandler):
             if path.is_file() and _ordinary(path, directory=False) and path.stat().st_size > LOG_BYTES:
                 self._trim_legacy(path)
         except OSError:
-            logger.warning('이전 로그 크기 조정 실패', exc_info=True)
+            logger.warning('调整旧日志大小失败', exc_info=True)
         super().__init__(path, maxBytes=LOG_BYTES, backupCount=3, encoding='utf-8')
 
     @staticmethod
@@ -150,7 +150,7 @@ def trim_records(parent, kind):
         except OSError:
             result.skipped += 1
         if result.skipped:
-            logger.info('일부 진단 기록 정리 보류 (%s): %d', kind, result.skipped)
+            logger.info('部分诊断记录暂缓清理 (%s): %d', kind, result.skipped)
 
 
 def cleanup_logs(root, *, clear=False):

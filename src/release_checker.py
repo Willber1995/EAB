@@ -192,16 +192,16 @@ def _check_channel(channel, fetch, api_url, current_version, stable_release=None
             if isinstance(error, ssl.SSLCertVerificationError):
                 code = getattr(error, "verify_code", code)
             logger.warning(
-                "%s 업데이트 확인 실패 (앱 v%s, 시도 %d/%d, %s, code=%s): %s [%s]",
+                '%s 检查更新失败 (应用 v%s, 尝试 %d/%d, %s, code=%s): %s [%s]',
                 channel, current_version, attempt, attempts, type(error).__name__, code, error,
-                f"{RETRY_DELAYS[attempt - 1]}초 후 재시도" if retry else "확인 종료",
+                f"{RETRY_DELAYS[attempt - 1]} 秒后重试" if retry else "检查结束",
             )
             if not retry:
                 return ChannelResult(failed=True)
             time.sleep(RETRY_DELAYS[attempt - 1])
             continue
         if attempt > 1:
-            logger.info("%s 업데이트 확인 재시도 성공 (시도 %d/%d)", channel, attempt, attempts)
+            logger.info('%s 重新检查更新成功 (尝试 %d/%d)', channel, attempt, attempts)
         if release is None or not is_newer_version(release.version, current_version):
             return ChannelResult()
         if stable_release and not is_newer_version(release.version, stable_release.version):

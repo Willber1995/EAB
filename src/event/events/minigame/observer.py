@@ -445,11 +445,11 @@ class MinigameObserver:
             else:
                 if isinstance(frame, np.ndarray) and frame.size:
                     if attempt > 1:
-                        logger.info("미니게임 화면 캡처 정상 복구 (%d/%d)", attempt, CAPTURE_ATTEMPTS)
+                        logger.info('小游戏画面捕获已恢复正常 (%d/%d)', attempt, CAPTURE_ATTEMPTS)
                     self.last_screen = frame
                     return self.classify_frame(frame, timestamp=time.monotonic())
                 reason = "빈 프레임" if frame is None else f"유효하지 않은 프레임 ({type(frame).__name__})"
-            logger.warning("미니게임 화면 캡처 실패 (%d/%d, %s): %s",
+            logger.warning('小游戏画面捕获失败 (%d/%d, %s): %s',
                            attempt, CAPTURE_ATTEMPTS, type(self.device).__name__, reason)
             if attempt < CAPTURE_ATTEMPTS:
                 self.retry_wait(0.5)

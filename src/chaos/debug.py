@@ -100,7 +100,7 @@ class ExplorationDebugRecorder:
             self.handler.emit(logging.LogRecord('exploration.debug', logging.DEBUG, '', 0, message, (), None))
         except Exception:
             self.disabled = True
-            logger.warning('탐사 디버그 로그 저장 실패', exc_info=True)
+            logger.warning('保存探索调试日志失败', exc_info=True)
 
     def failure(self, bot, label):
         screen = getattr(bot, 'last_screen', None)
@@ -139,10 +139,10 @@ class ExplorationDebugRecorder:
                 indent=2, default=str), encoding='utf-8')
             self.event('failure', path=str(path), **metadata['stats'])
         except Exception:
-            logger.warning('탐사 디버그 화면 저장 실패', exc_info=True)
+            logger.warning('保存探索调试画面失败', exc_info=True)
 
     def close(self):
         try:
             self.handler.close()
         except OSError:
-            logger.warning('탐사 디버그 로그 닫기 실패', exc_info=True)
+            logger.warning('关闭探索调试日志失败', exc_info=True)

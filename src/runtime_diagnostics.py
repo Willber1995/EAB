@@ -2,6 +2,7 @@
 import logging
 from logging.handlers import RotatingFileHandler
 import os
+import sys
 from pathlib import Path
 import tempfile
 
@@ -13,8 +14,9 @@ def diagnostic_logger(kind):
     logger.setLevel(logging.INFO)
     logger.propagate = False
     # Keep evidence outside both the installation and disposable update staging.
-    bases = [Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local'),
-             Path(tempfile.gettempdir())]
+    user_base = (Path.home() / 'Library' / 'Application Support' if sys.platform == 'darwin'
+                 else Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local'))
+    bases = [user_base, Path(tempfile.gettempdir())]
     for base in bases:
         try:
             directory = base / 'SecretShopBot-E7' / 'logs'

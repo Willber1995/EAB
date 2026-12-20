@@ -135,9 +135,9 @@ def save_failure_report(log_root, log_file, result, bot, session, mode, controll
                 except Exception as exc:
                     metadata.setdefault('diagnostic_errors', []).append(str(exc))
         if not saved:
-            logger.warning('비정상 종료 보고서의 스크린샷을 확보하지 못했습니다: %s',
-                           '; '.join(metadata['screenshot_errors']) or '마지막 화면 없음')
-        logger.warning('비정상 종료 보고서 저장 위치: %s — 문제 신고 시 이 폴더의 파일을 함께 첨부해 주세요.',
+            logger.warning('未能获取异常退出报告的截图: %s',
+                           '; '.join(metadata['screenshot_errors']) or '无最后画面')
+        logger.warning('异常退出报告保存位置: %s — 反馈问题时请一并附上此文件夹中的文件。',
                        folder.resolve())
         for handler in logging.getLogger().handlers:
             try:
@@ -149,7 +149,7 @@ def save_failure_report(log_root, log_file, result, bot, session, mode, controll
         except Exception as exc:
             metadata['log_error'] = str(exc)
             tail = f'최근 로그를 읽지 못했습니다: {exc}'
-            logger.warning('보고서의 최근 로그를 읽지 못했습니다: %s', exc)
+            logger.warning('读取报告中的最近日志失败: %s', exc)
         header = f'비정상 종료 보고서\n세션: {session}\n모드: {mode}\n종료 정보: {result}\n\n'
         (folder / 'recent.log').write_text(header + tail + '\n', encoding='utf-8')
         (folder / 'report.json').write_text(
@@ -157,5 +157,5 @@ def save_failure_report(log_root, log_file, result, bot, session, mode, controll
         trim_records(folder.parent, 'report')
         return folder
     except Exception:
-        logger.exception('비정상 종료 보고서 저장 실패. 기존 실행 오류는 bot.log에서 확인해 주세요.')
+        logger.exception('保存异常退出报告失败。请在 bot.log 中查看此前的运行错误。')
         return None

@@ -99,7 +99,7 @@ class ShopPurchaseObserver:
                 if score >= .90 and text in ('1/1', '0/1'):
                     return {'1/1': 'available', '0/1': 'sold'}[text]
         except Exception:
-            logger.warning('구입 수량 OCR 재확인 실패', exc_info=True)
+            logger.warning('重新确认购买数量 OCR 失败', exc_info=True)
         return None
 
     @debug_timed('ocr_load')
@@ -228,7 +228,7 @@ class ShopPurchaseObserver:
         complete = state == 'sold' and changed >= max(6, before.counter_mask.size * .015)
         if complete:
             logger.info(
-                '기존 이미지 검증 미확인 — 기록된 상품 행의 수량 1/1 → 0/1 변화로 구매 완료 확인'
+                '现有图像验证未确认 — 通过记录的商品行数量 1/1 → 0/1 变化确认购买完成'
             )
         if self._shop_debug is not None:
             self._shop_debug.record(

@@ -1,11 +1,12 @@
 """Internationalization (i18n) module for Epic7 Assist Bot (EAB).
 
-Supports language switching between Korean (ko, default) and English (en).
+Supports Korean (ko), English (en) and Simplified Chinese (zh, default).
 Language preference is persisted across restarts and application updates.
 """
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -15,10 +16,12 @@ logger = logging.getLogger(__name__)
 
 LANG_KO = "ko"
 LANG_EN = "en"
-DEFAULT_LANGUAGE = LANG_KO
+LANG_ZH = "zh"
+DEFAULT_LANGUAGE = LANG_ZH
 
 # Display labels for UI buttons / selectors
 LANGUAGE_LABELS = {
+    LANG_ZH: "简体中文",
     LANG_KO: "한국어",
     LANG_EN: "English",
 }
@@ -26,27 +29,38 @@ SUPPORTED_LANGUAGES = tuple(LANGUAGE_LABELS)
 
 # Per-language feature availability
 FEATURE_SUPPORT: dict[str, dict[str, bool]] = {
+    LANG_ZH: {
+        "secret_shop": True,
+        "dimensional_exploration": True,
+        "penguin": True,
+        "event": True,
+        "arena": True,
+    },
     LANG_KO: {
         "secret_shop": True,
         "dimensional_exploration": True,
         "penguin": True,
         "event": True,
+        "arena": True,
     },
     LANG_EN: {
         "secret_shop": True,
         "dimensional_exploration": True,
         "penguin": True,
         "event": True,
+        "arena": True,
     },
 }
 
 UNSUPPORTED_FEATURE_MESSAGES: dict[str, str] = {
+    LANG_ZH: "当前语言环境下不支持此功能。",
     LANG_KO: "이 언어 환경에서는 지원하지 않는 기능입니다.",
     LANG_EN: "This feature is not supported in this language environment.",
 }
 
 # Full titles shown on hover when a mode tab uses an abbreviated label (e.g., DE)
 FEATURE_HOVER_TITLES: dict[str, dict[str, str]] = {
+    LANG_ZH: {},
     LANG_KO: {},
     LANG_EN: {
         "dimensional_exploration": "Dimensional Exploration",
@@ -94,7 +108,10 @@ _listeners: list[Callable[[str], None]] = []
 
 def get_persistent_settings_path() -> Path:
     """Return primary settings path in LOCALAPPDATA to survive app updates."""
-    base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
     return base / "SecretShopBot-E7" / "settings.json"
 
 
@@ -115,7 +132,7 @@ def load_saved_language() -> str:
                 if lang in SUPPORTED_LANGUAGES:
                     return lang
         except Exception as exc:
-            logger.warning("설정 파일(%s)에서 언어 설정을 읽지 못했습니다: %s", path, exc)
+            logger.warning('无法从配置文件(%s)读取语言设置: %s', path, exc)
     return DEFAULT_LANGUAGE
 
 
@@ -141,7 +158,7 @@ def save_language_preference(lang: str) -> None:
             temp_path.write_text(json.dumps(current_data, ensure_ascii=False, indent=2), encoding="utf-8")
             temp_path.replace(path)
         except Exception as exc:
-            logger.warning("언어 설정 저장 실패 (%s): %s", path, exc)
+            logger.warning('保存语言设置失败 (%s): %s', path, exc)
 
 
 def get_language() -> str:
@@ -164,7 +181,7 @@ def set_language(lang: str, persist: bool = True) -> str:
         try:
             listener(_current_language)
         except Exception as exc:
-            logger.exception("언어 변경 리스너 실행 중 오류: %s", exc)
+            logger.exception('执行语言变更监听器时出错: %s', exc)
 
     return _current_language
 
@@ -231,6 +248,8 @@ _CATALOG: dict[str, dict[str, str]] = {
 
         # Release / Update Status
         "업데이트 확인": "Check for updates",
+        "업데이트 비활성화됨": "Updates disabled",
+        "오프라인 빌드": "Offline build",
         "업데이트 확인 실패": "Update check failed",
         "정식 버전 최신": "Stable is up to date",
         "프리릴리즈 확인 실패": "Pre-release check failed",
@@ -488,6 +507,17 @@ _CATALOG: dict[str, dict[str, str]] = {
 }
 
 
+try:
+    from .i18n_zh import ZH_CATALOG
+except ImportError:  # 兼容以顶层模块方式导入 i18n 的旧脚本
+    try:
+        from i18n_zh import ZH_CATALOG
+    except ImportError:
+        ZH_CATALOG = {}
+
+_CATALOG[LANG_ZH] = ZH_CATALOG
+
+
 def tr(text: str, default: Optional[str] = None, **kwargs) -> str:
     """Translate text for current language.
 
@@ -496,6 +526,12 @@ def tr(text: str, default: Optional[str] = None, **kwargs) -> str:
     lang = get_language()
     catalog = _CATALOG.get(lang, {})
     translated = catalog.get(text, default if default is not None else text)
+    if lang == LANG_ZH and translated == text:
+        try:
+            from .log_i18n import translate_log_text
+            translated = translate_log_text(text)
+        except Exception:
+            pass
     if kwargs:
         try:
             return translated.format(**kwargs)

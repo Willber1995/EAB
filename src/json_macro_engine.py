@@ -101,10 +101,10 @@ class JsonMacroEngine:
     def run(self, max_refresh_count: int, buy_count_per_item: int = 1) -> Dict:
         self.stats["start_time"] = time.time()
         macro_name = self.macro_definition.get("name", self.macro_definition.get("id", "macro"))
-        logger.info("JSON 매크로 시작: %s", macro_name)
+        logger.info('JSON 宏开始: %s', macro_name)
         if buy_count_per_item != 1:
             logger.info(
-                "JSON steps 매크로는 '구매 완료 검증 횟수' 대신 각 step 구성을 사용합니다. 현재 입력값 %s는 실행 로직에 직접 반영되지 않습니다.",
+                "JSON steps 宏使用每个 step 的配置，而不是'购买完成验证次数'。当前输入值 %s 不会直接反映到执行逻辑中。",
                 buy_count_per_item,
             )
 
@@ -114,14 +114,14 @@ class JsonMacroEngine:
                     break
                 self.stats["completed_runs"] = run_index + 1
                 self.stats["total_refreshes"] = self.stats["completed_runs"]
-                logger.info("=== JSON 매크로 실행 %s/%s ===", run_index + 1, max_refresh_count)
+                logger.info('=== 执行 JSON 宏 %s/%s ===', run_index + 1, max_refresh_count)
                 if not self._execute_steps(self.macro_definition.get("steps", [])):
                     break
                 self.stats["successful_refreshes"] += 1
         finally:
             self._finish_stats()
 
-        logger.info("JSON 매크로 완료")
+        logger.info('JSON 宏完成')
         return self.stats
 
     def _execute_steps(self, steps: list[dict]) -> bool:
@@ -151,13 +151,13 @@ class JsonMacroEngine:
                     if not self._execute_steps(step.get("steps", [])):
                         return False
             else:
-                logger.error("지원하지 않는 JSON 액션: %s", action)
+                logger.error('不支持的 JSON 操作: %s', action)
                 return False
         return True
 
     def _tap_image(self, step: dict) -> bool:
         if not self._screenshot():
-            logger.error("스크린샷에 실패해 tap_image 단계를 중지합니다.")
+            logger.error('截图失败，停止 tap_image 步骤。')
             return False
         image_path = self._resolve_image_path(step)
         required = bool(step.get("required", True))
@@ -181,7 +181,7 @@ class JsonMacroEngine:
 
         center_x, center_y = self.matcher.get_center(result)
         if not self.adb.tap(center_x, center_y, delay=0.3):
-            logger.error("입력 탭 명령이 실패했습니다: %s", image_path.name)
+            logger.error('输入点击命令失败: %s', image_path.name)
             return False
         logger.debug("JSON tap_image: %s (%s, %s)", image_path.name, center_x, center_y)
         return True
@@ -203,7 +203,7 @@ class JsonMacroEngine:
         start_y = int(self.screen_height * start_y_ratio)
         end_y = int(self.screen_height * end_y_ratio)
         if not self.adb.swipe(x, start_y, x, end_y, duration=duration_ms, delay=0.5):
-            logger.error("JSON swipe 단계가 실패했습니다.")
+            logger.error('JSON swipe 步骤失败。')
             return False
         return True
 
@@ -260,7 +260,7 @@ class JsonMacroEngine:
         end_time = time.time() + max(0.0, seconds)
         while time.time() < end_time:
             if self._should_stop():
-                logger.info("⛔ 대기 중 중지 요청을 감지했습니다.")
+                logger.info('⛔ 等待期间检测到停止请求。')
                 return False
             self._wait_if_paused()
             time.sleep(min(0.1, end_time - time.time()))
@@ -280,12 +280,12 @@ class JsonMacroEngine:
     def set_user_action(self, action: str) -> None:
         if action == "pause":
             self.paused = True
-            logger.info("⏸️  사용자가 일시정지를 요청했습니다.")
+            logger.info('⏸️  用户请求暂停。')
         elif action == "resume":
             self.paused = False
             self.user_action = None
-            logger.info("▶️  사용자가 재개를 요청했습니다.")
+            logger.info('▶️  用户请求继续。')
         elif action == "stop":
             self.user_action = "stop"
             self.paused = False
-            logger.info("⛔ 사용자가 중지를 요청했습니다.")
+            logger.info('⛔ 用户请求停止。')

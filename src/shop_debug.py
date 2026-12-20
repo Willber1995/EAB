@@ -121,7 +121,7 @@ class ShopDebugRecorder:
     def _warn(self):
         if not self.failed:
             self.failed = True
-            logger.warning('비밀상점 디버그 기록을 저장하지 못했습니다. 봇 동작은 계속합니다.', exc_info=True)
+            logger.warning('保存秘密商店调试记录失败。机器人继续运行。', exc_info=True)
 
     def record(self, event, **fields):
         if self.failed:
@@ -169,7 +169,7 @@ class ShopDebugRecorder:
         self.mode = mode
         self.started = perf_counter()
         self.record('run_start', version=APP_VERSION, **metadata)
-        logger.info('비밀상점 디버그 진단 기록: %s', self.path)
+        logger.info('秘密商店调试诊断记录: %s', self.path)
 
     def begin_cycle(self, index, refresh_planned=False):
         self.cycle = dict(index=index, started=perf_counter(), totals=dict(self.totals))
