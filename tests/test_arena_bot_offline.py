@@ -80,6 +80,51 @@ class ArenaBotOfflineTests(unittest.TestCase):
             self.assertFalse(self.bot._is_home_lobby(im))
             self.assertFalse(self.bot._is_arena_select(im))
 
+    def test_cn_arena_hub_uses_npc_tab_instead_of_old_mode_cards(self):
+        hub = img("27_arena_hub_jiaozhan.png")
+        npc = img("28_arena_hub_npc.png")
+        self.assertTrue(self.bot._is_arena_tab(hub))
+        self.assertTrue(self.bot._is_arena_tab(npc))
+        self.assertFalse(self.bot._is_lobby(hub))
+        self.assertTrue(self.bot._is_lobby(npc))
+        for im in (img("25_arena_mode_select.png"), img("24_home_lobby_ui.png"),
+                   self.team, self.victory):
+            self.assertFalse(self.bot._is_arena_tab(im))
+
+    def test_cn_arena_entry_switches_from_rival_tab_to_npc_lobby(self):
+        class FakeADB:
+            def __init__(self, state, mode):
+                self.state = state
+                self.mode = mode
+                self.taps = []
+
+            def tap(self, x, y, delay=0.0):
+                self.taps.append((x, y))
+                if (x, y) == ArenaBot.HOME_ARENA_BTN and self.state == "home":
+                    self.state = "hub" if self.mode == "new" else "select"
+                elif (x, y) == ArenaBot.ARENA_MODE_CARD and self.state == "select":
+                    self.state = "npc" if self.mode == "old" else "hub"
+                elif (x, y) == ArenaBot.ARENA_NPC_TAB and self.state in ("hub", "select"):
+                    self.state = "npc"
+                return True
+
+        for state, mode, expected_taps in (
+            ("hub", "new", [(1080, 226)]),
+            ("home", "new", [(1200, 390), (1080, 226)]),
+            ("home", "old", [(1200, 390), (460, 640)]),
+        ):
+            fake = FakeADB(state, mode)
+            bot = ArenaBot(fake, base_dir=str(ROOT))
+            bot._capture = lambda: fake.state
+            bot._sleep = lambda seconds: True
+            bot._is_home_ui = lambda screen: screen == "home"
+            bot._is_lobby = lambda screen: screen == "npc"
+            bot._is_arena_tab = lambda screen: screen in ("hub", "npc")
+            bot._is_arena_select = lambda screen: screen == "select"
+            bot._go_home_lobby = lambda timeout=26: "home" if fake.state != "npc" else "npc"
+            self.assertEqual(bot._enter_arena_from_home(), "npc", (state, mode))
+            self.assertEqual(fake.taps, expected_taps, (state, mode))
+
     def test_battle_retries_auto_battle_until_it_turns_on(self):
         class FakeADB:
             def __init__(self):

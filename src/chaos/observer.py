@@ -35,7 +35,7 @@ class RecruitmentObserver:
         self.portrait_markers = {hero["portrait"] for hero in self.config["heroes"].values()}
         sources = {}
         needed = {"start", "unlock", "confirm_theme", "recruit_card", "filter", "filter_panel", "recruit_active", "completed"}
-        needed.update(('start_frame', 'entry_symbol'))
+        needed.update(('start_frame', 'entry_symbol', 'cn_start_context', 'cn_resume_context'))
         for element in ("dark", "fire", "ice", "forest", "light"):
             needed.add(element + "_2")
             if element + '_1' in self.config['markers']:
@@ -87,6 +87,17 @@ class RecruitmentObserver:
             if legacy:
                 return legacy
             if self._find_template(screen, 'entry_symbol'):
+                return self._find_template(screen, 'start_frame')
+            # 国服按钮没有旧版左上角文件夹图标；用“探查甲板”非文字画面 +
+            # 同一个按钮边框共同确认，避免仅凭通用紫色按钮边框误触其他操作。
+            if self._find_template(screen, 'cn_start_context'):
+                return self._find_template(screen, 'start_frame')
+            return None
+        if name == 'resume':
+            # 已有探索时甲板左侧多出“放弃”按钮，右侧按钮变成“继续”。
+            # 只有甲板背景和“放弃”按钮同时成立才把它当作继续探索入口。
+            if (self._find_template(screen, 'cn_start_context')
+                    and self._find_template(screen, 'cn_resume_context')):
                 return self._find_template(screen, 'start_frame')
             return None
         bounds = self._find_template(screen, name, region)

@@ -1732,6 +1732,28 @@ class ExplorationBot:
         screen = self.nodes._capture()
         state = self.nodes._classify(screen) if self._resume_scan else self.nodes.observer.classify(screen)
         if state == 'exploration_entry': state = None
+        if state is None:
+            resume_button = self.recruitment.observer.find(screen, 'resume')
+            if isinstance(resume_button, (tuple, list)):
+                self.active = self.recruitment
+                self.recruitment._tap(resume_button)
+                def resumed(frame):
+                    kind = self.nodes.observer.classify(frame)
+                    if kind and kind != 'exploration_entry':
+                        return ('nodes', kind)
+                    candidate = self.nodes.observer.noncombat_kind(frame)
+                    if candidate in ('rest', 'supply', 'shop', 'event'):
+                        scene = self.nodes.observer.noncombat_controls(frame, candidate)
+                        if isinstance(scene, dict):
+                            return ('resume_node', candidate)
+                    return None
+                entry = self.nodes._wait('계속 탐사 후 현재 탐사 화면 확인', resumed)
+                state = entry[1]
+                if entry[0] == 'resume_node':
+                    self.nodes._verified_noncombat_node = state
+                    self.nodes.current_node_kind = state
+                    self.nodes.event_context = state == 'event'
+                    logger.info('继续探索恢复: 确认标志图像·按钮布局 (%s)', state)
         if state is None and self.recruitment._entry(screen) is None:
             self.active = self.nodes
             def ready(frame):

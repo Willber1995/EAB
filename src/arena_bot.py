@@ -64,6 +64,7 @@ class ArenaBot:
     HOME_REVEAL_BTN = (640, 360)   # 主大厅闲置后 UI 会淡出，轻点空白处显示菜单
     HOME_ARENA_BTN = (1200, 390)   # 主大厅右侧「竞技场」
     ARENA_MODE_CARD = (460, 640)   # 竞技场模式选择页中间的「竞技场」卡片
+    ARENA_NPC_TAB = (1080, 226)    # 竞技场页面右侧「NPC对战」分页
 
     # 战斗页
     AUTO_BTN = (1125, 30)
@@ -75,6 +76,7 @@ class ArenaBot:
     HOME_LOBBY_THRESHOLD = 0.75
     HOME_UI_THRESHOLD = 0.80
     ARENA_SELECT_THRESHOLD = 0.85
+    ARENA_NPC_TAB_THRESHOLD = 0.85
     AUTO_OFF_CONFIRM_FRAMES = 3     # 连续 3 帧都识别为“A 未开启”才点击，避免误关已开启的自动战斗
     AUTO_TAP_COOLDOWN = 1.2
     VICTORY_THRESHOLD = 0.80
@@ -156,8 +158,10 @@ class ArenaBot:
         return self._match(screen, "lobby_header.png") >= self.LOBBY_THRESHOLD
 
     def _is_home_lobby(self, screen: np.ndarray) -> bool:
-        """主大厅酒馆背景（无论 UI 是否淡出都能识别）。"""
-        return self._match(screen, "home_lobby_bg.png") >= self.HOME_LOBBY_THRESHOLD
+        """主大厅背景或稳定菜单图标；兼容已经更换的大厅主题。"""
+        return (self._match(screen, "home_lobby_bg.png") >= self.HOME_LOBBY_THRESHOLD
+                or self._match(screen, "home_lobby_bg_alt.png") >= 0.85
+                or self._match(screen, "home_lobby_ui.png") >= self.HOME_UI_THRESHOLD)
 
     def _is_home_ui(self, screen: np.ndarray) -> bool:
         """主大厅右侧/左侧菜单图标可见（UI 没淡出）。"""
@@ -166,6 +170,10 @@ class ArenaBot:
     def _is_arena_select(self, screen: np.ndarray) -> bool:
         """竞技场模式选择页（征召/竞技场/世界竞技场/锦标赛四张卡片）。"""
         return self._match(screen, "arena_select_mark.png") >= self.ARENA_SELECT_THRESHOLD
+
+    def _is_arena_tab(self, screen: np.ndarray) -> bool:
+        """国服新版竞技场页面（右侧有「交战对手 / NPC对战」分页图标）。"""
+        return self._match(screen, "npc_tab_icon.png") >= self.ARENA_NPC_TAB_THRESHOLD
 
     def _is_team_screen(self, screen: np.ndarray) -> bool:
         return self._match(screen, "team_start_btn.png") >= self.TEAM_SCREEN_THRESHOLD
@@ -337,7 +345,17 @@ class ArenaBot:
         return None
 
     def _enter_arena_from_home(self) -> Optional[np.ndarray]:
-        """主大厅 → 右侧竞技场入口 → 竞技场模式卡片 → NPC 对战大厅。"""
+        """主大厅 → 右侧竞技场入口 → （旧版模式卡片 / 新版右侧分页）→ NPC 对战大厅。
+
+        国服新版进入竞技场后默认停在「交战对手」页，必须再点右侧「NPC对战」。
+        """
+        current = self._capture()
+        if current is not None and not self._is_lobby(current) and self._is_arena_tab(current):
+            logger.info("当前已在竞技场页面，切换到右侧「NPC对战」")
+            lobby = self._open_arena_npc_lobby()
+            if lobby is not None:
+                logger.info("已进入竞技场 NPC 对战页")
+                return lobby
         home = self._go_home_lobby()
         if home is None:
             logger.warning("未找到主大厅画面")
@@ -352,24 +370,37 @@ class ArenaBot:
                 if home is None:
                     return None
             self._tap(*self.HOME_ARENA_BTN, "主大厅「竞技场」", delay=0.9)
-            select = self._wait_for(self._is_arena_select, 5.0)
-            if select is None:
-                logger.info("未进入竞技场模式选择页，重试（第 %d 次）", attempt)
+            landed = self._wait_for(
+                lambda s: self._is_arena_select(s) or self._is_arena_tab(s) or self._is_lobby(s),
+                7.0,
+            )
+            if landed is None:
+                logger.info("未进入竞技场页面，重试（第 %d 次）", attempt)
                 home = self._go_home_lobby(8)
                 if home is None:
                     return None
                 continue
-            self._tap(*self.ARENA_MODE_CARD, "「竞技场」模式", delay=1.0)
-            lobby = self._wait_for(self._is_lobby, 7.0)
-            if lobby is not None:
+            if self._is_arena_select(landed):
+                # 旧版模式选择页：点「竞技场」卡片后再等 NPC 对战大厅。
+                self._tap(*self.ARENA_MODE_CARD, "「竞技场」模式", delay=1.0)
+                landed = self._wait_for(
+                    lambda s: self._is_lobby(s) or self._is_arena_tab(s), 7.0)
+            if landed is not None and not self._is_lobby(landed) and self._is_arena_tab(landed):
+                # 新版直接落在「交战对手」页：切到「NPC对战」。
+                landed = self._open_arena_npc_lobby()
+            if landed is not None and self._is_lobby(landed):
                 logger.info("已进入竞技场 NPC 对战页")
-                return lobby
+                return landed
             logger.info("未进入竞技场 NPC 对战页，重试（第 %d 次）", attempt)
             home = self._go_home_lobby(10)
             if home is None:
                 return None
         self._save_failure("arena_entry_failed")
         return None
+
+    def _open_arena_npc_lobby(self) -> Optional[np.ndarray]:
+        self._tap(*self.ARENA_NPC_TAB, "右侧「NPC对战」", delay=1.0)
+        return self._wait_for(self._is_lobby, 7.0)
 
     def _finish_and_return_home(self, status: str, reason: str) -> Dict:
         logger.info("竞技场任务结束，返回主大厅")

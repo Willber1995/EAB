@@ -217,5 +217,33 @@ class ADBControllerSwipeTest(unittest.TestCase):
         self.assertEqual(controller.get_screen_size(), (1280, 720))
 
 
+class ADBControllerForegroundTest(unittest.TestCase):
+    def test_foreground_package_reads_launcher_and_game_focus(self):
+        controller = RecordingADBController()
+
+        def fake_run(args, text=False, timeout=None):
+            return subprocess.CompletedProcess(
+                [controller.adb_path, *args], 0,
+                stdout="  mCurrentFocus=Window{1 u0 com.uncube.launcher3/com.bluestacks.launcher.activity.HomeActivity}\n",
+                stderr="",
+            )
+
+        controller._run_adb = fake_run
+        self.assertEqual(controller.foreground_package(), "com.uncube.launcher3")
+
+        controller._run_adb = lambda args, text=False, timeout=None: subprocess.CompletedProcess(
+            [controller.adb_path, *args], 0,
+            stdout="  mCurrentFocus=Window{2 u0 com.zlongame.cn.epicseven/com.zlongame.cn.epicseven.MainActivity}\n",
+            stderr="",
+        )
+        self.assertEqual(controller.foreground_package(), "com.zlongame.cn.epicseven")
+
+    def test_foreground_package_returns_none_when_unreadable(self):
+        controller = RecordingADBController()
+        controller._run_adb = lambda args, text=False, timeout=None: subprocess.CompletedProcess(
+            [controller.adb_path, *args], 1, stdout="", stderr="error")
+        self.assertIsNone(controller.foreground_package())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -120,6 +120,34 @@ select option { background:#101a2d; color:var(--text); }
 .stat { padding:12px 13px; border:1px solid var(--line); border-radius:12px; background:rgba(255,255,255,.03); }
 .stat .k { display:block; color:var(--muted); font-size:11px; margin-bottom:5px; }
 .stat .v { display:block; color:var(--accent-2); font-size:17px; font-weight:750; font-variant-numeric:tabular-nums; word-break:break-word; }
+.daily-list { display:grid; gap:8px; }
+.daily-row {
+  display:flex; align-items:flex-start; gap:12px; padding:12px 13px;
+  border:1px solid var(--line); border-radius:13px; background:rgba(255,255,255,.03);
+}
+.daily-row:has(input:checked) { border-color:rgba(124,156,255,.38); background:rgba(124,156,255,.07); }
+.daily-row input { width:auto; margin:3px 0 0; accent-color:var(--accent); flex:0 0 auto; }
+.daily-main { flex:1; min-width:0; }
+.daily-name { display:block; color:var(--text); font-size:13px; font-weight:750; }
+.daily-desc { display:block; margin-top:3px; color:#8fa1bd; font-size:11.5px; line-height:1.55; }
+.daily-move { display:flex; flex:0 0 auto; gap:4px; margin-top:1px; }
+.move-btn {
+  width:28px; height:28px; padding:0; border:1px solid var(--line); border-radius:8px;
+  background:rgba(255,255,255,.04); color:var(--muted); font:inherit; font-size:13px; font-weight:700;
+  cursor:pointer; line-height:1;
+}
+.move-btn:hover:not(:disabled) { color:var(--text); border-color:rgba(124,156,255,.5); background:rgba(124,156,255,.12); }
+.move-btn:disabled { opacity:.28; cursor:not-allowed; }
+.move-btn:focus-visible { outline:2px solid var(--accent-2); outline-offset:2px; }
+.daily-state {
+  flex:0 0 auto; margin-top:1px; padding:3px 8px; border-radius:999px; white-space:nowrap;
+  border:1px solid var(--line); color:var(--muted); font-size:11px; font-weight:700;
+}
+.daily-state[data-kind="running"] { color:var(--accent); border-color:rgba(124,156,255,.45); background:rgba(124,156,255,.12); }
+.daily-state[data-kind="done"] { color:var(--accent-2); border-color:rgba(102,223,198,.4); background:rgba(102,223,198,.09); }
+.daily-state[data-kind="failed"] { color:var(--danger); border-color:rgba(255,133,133,.4); background:rgba(255,133,133,.08); }
+.daily-state[data-kind="stopped"] { color:var(--warn); border-color:rgba(247,189,106,.4); background:rgba(247,189,106,.08); }
+.daily-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:9px; margin-top:12px; }
 .empty { color:#7183a2; font-size:12px; padding:4px 1px; }
 .guide { margin:12px 0 0; color:#8fa1bd; font-size:12px; line-height:1.7; }
 .log-card { padding:0; overflow:hidden; }
@@ -196,12 +224,106 @@ select option { background:#101a2d; color:var(--text); }
   </section>
 
   <nav id="modeTabs" class="tabs mode-tabs" role="tablist" aria-label="功能">
+    <button class="tab" data-tab="daily" role="tab">每日任务</button>
     <button class="tab" data-tab="shop" role="tab">秘密商店</button>
     <button class="tab" data-tab="penguin" role="tab">企鹅</button>
     <button class="tab" data-tab="chaos" role="tab">自动探索</button>
     <button class="tab" data-tab="event" role="tab">活动</button>
     <button class="tab" data-tab="arena" role="tab">竞技场清票</button>
   </nav>
+
+  <section class="panel" data-panel="daily">
+    <div class="card">
+      <h2>每日任务编排<small>顺序可调 · 失败即停</small><span class="save-state"></span></h2>
+      <div id="dailyTasks" class="daily-list">
+        <div class="daily-row" data-task="wake">
+          <input type="checkbox" id="daily_wake" data-bind="daily.tasks.wake" aria-label="唤醒并进入大厅">
+          <label class="daily-main" for="daily_wake">
+            <span class="daily-name">唤醒并进入大厅</span>
+            <span class="daily-desc">启动游戏，处理登录公告，确认主大厅菜单可见；可独立勾选用来测试连接。</span>
+          </label>
+          <span class="daily-move">
+            <button class="move-btn" type="button" data-move="up" data-task="wake" aria-label="上移：唤醒并进入大厅">↑</button>
+            <button class="move-btn" type="button" data-move="down" data-task="wake" aria-label="下移：唤醒并进入大厅">↓</button>
+          </span>
+          <span class="daily-state" data-task-state="wake">未启用</span>
+        </div>
+        <div class="daily-row" data-task="shop">
+          <input type="checkbox" id="daily_shop" data-bind="daily.tasks.shop" aria-label="秘密商店">
+          <label class="daily-main" for="daily_shop">
+            <span class="daily-name">秘密商店</span>
+            <span class="daily-desc">自动前往秘密商店，按「秘密商店」页的刷新次数与购买设置运行。</span>
+          </label>
+          <span class="daily-move">
+            <button class="move-btn" type="button" data-move="up" data-task="shop" aria-label="上移：秘密商店">↑</button>
+            <button class="move-btn" type="button" data-move="down" data-task="shop" aria-label="下移：秘密商店">↓</button>
+          </span>
+          <span class="daily-state" data-task-state="shop">未启用</span>
+        </div>
+        <div class="daily-row" data-task="penguin">
+          <input type="checkbox" id="daily_penguin" data-bind="daily.tasks.penguin" aria-label="企鹅购买">
+          <label class="daily-main" for="daily_penguin">
+            <span class="daily-name">企鹅购买</span>
+            <span class="daily-desc">主大厅 → 圣域 → 精灵之森 → 成长祭坛，按「企鹅」页的周期购买。</span>
+          </label>
+          <span class="daily-move">
+            <button class="move-btn" type="button" data-move="up" data-task="penguin" aria-label="上移：企鹅购买">↑</button>
+            <button class="move-btn" type="button" data-move="down" data-task="penguin" aria-label="下移：企鹅购买">↓</button>
+          </span>
+          <span class="daily-state" data-task-state="penguin">未启用</span>
+        </div>
+        <div class="daily-row" data-task="chaos">
+          <input type="checkbox" id="daily_chaos" data-bind="daily.tasks.chaos" aria-label="次元探索">
+          <label class="daily-main" for="daily_chaos">
+            <span class="daily-name">次元探索</span>
+            <span class="daily-desc">从主大厅进入次元探查，自动选择契约、招募/沿用阵容并探索，按「自动探索」页的目标次数运行。</span>
+          </label>
+          <span class="daily-move">
+            <button class="move-btn" type="button" data-move="up" data-task="chaos" aria-label="上移：次元探索">↑</button>
+            <button class="move-btn" type="button" data-move="down" data-task="chaos" aria-label="下移：次元探索">↓</button>
+          </span>
+          <span class="daily-state" data-task-state="chaos">未启用</span>
+        </div>
+        <div class="daily-row" data-task="arena">
+          <input type="checkbox" id="daily_arena" data-bind="daily.tasks.arena" aria-label="竞技场清票">
+          <label class="daily-main" for="daily_arena">
+            <span class="daily-name">竞技场清票</span>
+            <span class="daily-desc">进入竞技场，按「竞技场清票」页的编队预设与场数上限运行。</span>
+          </label>
+          <span class="daily-move">
+            <button class="move-btn" type="button" data-move="up" data-task="arena" aria-label="上移：竞技场清票">↑</button>
+            <button class="move-btn" type="button" data-move="down" data-task="arena" aria-label="下移：竞技场清票">↓</button>
+          </span>
+          <span class="daily-state" data-task-state="arena">未启用</span>
+        </div>
+        <div class="daily-row" data-task="event">
+          <input type="checkbox" id="daily_event" data-bind="daily.tasks.event" aria-label="阿蒂娜的铁匠之路">
+          <label class="daily-main" for="daily_event">
+            <span class="daily-name">阿蒂娜的铁匠之路（长驻）</span>
+            <span class="daily-desc">打开当前活动并持续挂机；不会自行结束，适合放最后，用「停止」结束。</span>
+          </label>
+          <span class="daily-move">
+            <button class="move-btn" type="button" data-move="up" data-task="event" aria-label="上移：阿蒂娜的铁匠之路">↑</button>
+            <button class="move-btn" type="button" data-move="down" data-task="event" aria-label="下移：阿蒂娜的铁匠之路">↓</button>
+          </span>
+          <span class="daily-state" data-task-state="event">未启用</span>
+        </div>
+      </div>
+      <p class="guide">用任务右侧的 ↑ ↓ 调整执行顺序（自动保存）；只勾选并运行需要的任务；每个任务的详细参数在对应功能页设置。任务之间的返回大厅、弹窗处理由调度器统一完成；停止、失败或遇到长驻任务时，后续任务不会执行，长驻任务建议放最后。</p>
+      <div class="runbar" style="margin-top:14px">
+        <span class="status" data-status="daily">待机</span>
+        <button class="btn primary" type="button" data-action="start" data-mode="daily">▶ 开始每日任务</button>
+        <button class="btn" type="button" data-action="pause" data-mode="daily">暂停</button>
+        <button class="btn" type="button" data-action="resume" data-mode="daily">继续</button>
+        <button class="btn danger" type="button" data-action="stop" data-mode="daily">停止</button>
+      </div>
+      <div id="dailySummary" class="daily-summary"></div>
+    </div>
+    <div class="card">
+      <h2>启动与弹窗钩子</h2>
+      <p class="guide">启动任务会唤起模拟器中的游戏并等待自动登录；遇到登录公告会点右上角关闭按钮，主大厅菜单淡出时会轻点空白处显示。每日签到、限时活动等弹窗已预留 <code>PopupHandler</code> 注册钩子（<code>src/game_launcher.py</code>）；未注册时会记录并保存未识别画面，不会猜测点击。默认只勾选「唤醒并进入大厅」，涉及消耗资源的任务需要手动勾选。</p>
+    </div>
+  </section>
 
   <section class="panel" data-panel="shop">
     <div class="card">
@@ -356,10 +478,11 @@ select option { background:#101a2d; color:var(--text); }
 <script>
 (() => {
   const MODES = [
-    ['shop', '秘密商店'], ['penguin', '企鹅'], ['chaos', '自动探索'],
+    ['daily', '每日任务'], ['shop', '秘密商店'], ['penguin', '企鹅'], ['chaos', '自动探索'],
     ['event', '活动'], ['arena', '竞技场清票']
   ];
   const MODE_LABEL = Object.fromEntries(MODES);
+  const DEFAULT_TASK_ORDER = ['wake', 'shop', 'penguin', 'chaos', 'arena', 'event'];
   const STAT_LABELS = {
     completed_runs: '已完成', total_refreshes: '刷新次数', successful_refreshes: '刷新成功',
     mystic_medal_bought: '神秘奖牌', covenant_bookmark_bought: '誓约书签',
@@ -381,7 +504,7 @@ select option { background:#101a2d; color:var(--text); }
   let currentSession = null;
   let state = null;
   let config = null;
-  let activeTab = 'arena';
+  let activeTab = 'daily';
   let lastLogId = 0;
   let devices = [];
   let saveTimer = null;
@@ -467,7 +590,55 @@ select option { background:#101a2d; color:var(--text); }
       else el.value = value == null ? '' : String(value);
     });
     renderDevices();
+    renderDailyOrder();
+    syncDailyMoveButtons();
     syncNaturalRefreshUI();
+  }
+
+  function dailyOrder() {
+    const source = config && config.daily && Array.isArray(config.daily.order) ? config.daily.order : [];
+    const order = [];
+    for (const id of source) {
+      if (DEFAULT_TASK_ORDER.includes(id) && !order.includes(id)) order.push(id);
+    }
+    for (const id of DEFAULT_TASK_ORDER) if (!order.includes(id)) order.push(id);
+    return order;
+  }
+
+  function renderDailyOrder() {
+    const list = $('#dailyTasks');
+    if (!list) return;
+    for (const id of dailyOrder()) {
+      const row = list.querySelector('[data-task="' + id + '"]');
+      if (row) list.append(row);
+    }
+  }
+
+  function syncDailyMoveButtons() {
+    const order = dailyOrder();
+    const running = !!(state && state.runtime && state.runtime.running);
+    $$('#dailyTasks .daily-row').forEach(row => {
+      const index = order.indexOf(row.dataset.task);
+      const up = row.querySelector('[data-move="up"]');
+      const down = row.querySelector('[data-move="down"]');
+      if (up) up.disabled = running || index <= 0;
+      if (down) down.disabled = running || index < 0 || index >= order.length - 1;
+    });
+  }
+
+  function moveDailyTask(task, direction) {
+    if (!config || (state && state.runtime && state.runtime.running)) return;
+    const order = dailyOrder();
+    const index = order.indexOf(task);
+    const target = index + (direction === 'up' ? -1 : 1);
+    if (index < 0 || target < 0 || target >= order.length) return;
+    [order[index], order[target]] = [order[target], order[index]];
+    config.daily = config.daily || {};
+    config.daily.order = order;
+    renderDailyOrder();
+    syncDailyMoveButtons();
+    scheduleSave();
+    if (state) renderRoutine(state.routine);
   }
 
   function renderDevices() {
@@ -523,7 +694,7 @@ select option { background:#101a2d; color:var(--text); }
   }
 
   function setActiveTab(tab, persist = true) {
-    if (!MODE_LABEL[tab]) tab = 'arena';
+    if (!MODE_LABEL[tab]) tab = 'daily';
     activeTab = tab;
     $$('#modeTabs .tab').forEach(btn => {
       const active = btn.dataset.tab === tab;
@@ -563,6 +734,7 @@ select option { background:#101a2d; color:var(--text); }
     $$('.panel [data-bind]').forEach(el => { el.disabled = rt.running; });
     $$('.panel select').forEach(el => { el.disabled = rt.running; });
     syncNaturalRefreshUI();
+    syncDailyMoveButtons();
     $$('.runbar').forEach(bar => {
       const panel = bar.closest('.panel');
       const mode = panel.dataset.panel;
@@ -635,6 +807,51 @@ select option { background:#101a2d; color:var(--text); }
     });
   }
 
+  const TASK_STATE_LABELS = {
+    pending: '待运行', running: '运行中', done: '完成', failed: '失败', skipped: '跳过', stopped: '已停止'
+  };
+
+  function renderRoutine(routine) {
+    const enabled = (config && config.daily && config.daily.tasks) || {};
+    const byId = {};
+    for (const task of (routine && routine.tasks) || []) byId[task.id] = task;
+    $$('[data-task-state]').forEach(el => {
+      const id = el.dataset.taskState;
+      const task = byId[id];
+      let kind = 'off';
+      let label = '未启用';
+      if (task) {
+        kind = task.status || 'pending';
+        label = TASK_STATE_LABELS[kind] || kind;
+        if (kind === 'done' && Number(task.duration) > 0) label += ' · ' + formatStatValue('elapsed_time', task.duration);
+      } else if (enabled[id]) {
+        kind = 'pending'; label = '等待运行';
+      }
+      el.dataset.kind = kind;
+      el.textContent = label;
+    });
+    const host = $('#dailySummary');
+    host.innerHTML = '';
+    if (!routine || !Array.isArray(routine.tasks) || !routine.tasks.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty'; empty.textContent = '勾选任务后点击「开始每日任务」';
+      host.append(empty);
+      return;
+    }
+    const cards = [
+      ['进度', (routine.done || 0) + ' / ' + (routine.total || routine.tasks.length)],
+      ['当前任务', routine.current ? (MODE_LABEL[routine.current] || '唤醒并进入大厅') : '—'],
+      ['总用时', formatStatValue('elapsed_time', routine.elapsed_time || 0)],
+      ['结果', ({running: '运行中', completed: '已完成', failed: '失败', stopped: '已停止'})[routine.status] || routine.status || '—']
+    ];
+    for (const [key, value] of cards) {
+      const box = document.createElement('div'); box.className = 'stat';
+      const k = document.createElement('span'); k.className = 'k'; k.textContent = key;
+      const v = document.createElement('span'); v.className = 'v'; v.textContent = value;
+      box.append(k, v); host.append(box);
+    }
+  }
+
   function appendLogs(rows) {
     const box = $('#logList');
     const auto = $('#logAuto').checked;
@@ -705,13 +922,14 @@ select option { background:#101a2d; color:var(--text); }
     state = data;
     config = data.config;
     currentSession = data.session;
-    activeTab = config.active_tab || 'arena';
+    activeTab = config.active_tab || 'daily';
     populateChaos(data.catalog);
     renderSessions(data.sessions);
     renderForms();
     setActiveTab(activeTab, false);
     renderRuntime(data.runtime);
     renderStats(data.stats, data.runtime);
+    renderRoutine(data.routine);
     lastLogId = 0;
     $('#logList').innerHTML = '';
   }
@@ -723,6 +941,7 @@ select option { background:#101a2d; color:var(--text); }
       if (epoch !== sessionEpoch) return;
       renderRuntime(data.runtime);
       renderStats(data.stats, data.runtime);
+      renderRoutine(data.routine);
       renderSessions(data.sessions);
       appendLogs(data.logs);
     } catch (err) {
@@ -856,6 +1075,12 @@ select option { background:#101a2d; color:var(--text); }
     $('#connectBtn').addEventListener('click', () => runAction('connect', { device_id: (config.connection.device_id || '') }));
     $('#disconnectBtn').addEventListener('click', () => runAction('disconnect'));
     $('#clearLogBtn').addEventListener('click', clearLogs);
+    document.addEventListener('click', e => {
+      const move = e.target.closest('[data-move]');
+      if (!move) return;
+      e.preventDefault();
+      moveDailyTask(move.dataset.task, move.dataset.move);
+    });
     document.addEventListener('click', e => {
       const btn = e.target.closest('[data-action]');
       if (!btn || btn.closest('.conn-card')) return;

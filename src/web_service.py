@@ -20,6 +20,7 @@ from .arena_bot import ArenaBot
 from .chaos.exploration import ExplorationBot
 from .chaos.observer import RecruitmentObserver
 from .chaos.ui_values import DEFAULT_PRIORITIES
+from .daily_routine import DailyRoutine, TASK_LABELS, TASK_ORDER, normalize_order
 from .event.events.minigame import MinigameEventBot, MinigameEventConfig, load_event_config
 from .gui import log_session, SessionContextFilter
 from .log_i18n import translate_log_text
@@ -35,7 +36,7 @@ from .session_settings import (
 logger = logging.getLogger(__name__)
 SESSIONS = ("session_1", "session_2")
 SESSION_NAMES = {"session_1": "会话 1", "session_2": "会话 2"}
-TAB_IDS = ("shop", "penguin", "chaos", "event", "arena")
+TAB_IDS = ("daily", "shop", "penguin", "chaos", "event", "arena")
 SKY_STONES_PER_REFRESH = 3
 DEFAULT_IP = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -45,7 +46,13 @@ ELEMENT_NAMES = {"dark": "暗", "light": "光", "forest": "自然", "fire": "火
 
 def default_config() -> dict:
     return {
-        "active_tab": "arena",
+        "active_tab": "daily",
+        "daily": {
+            "package": "",
+            "order": list(TASK_ORDER),
+            "tasks": {"wake": True, "shop": False, "penguin": False,
+                      "chaos": False, "arena": False, "event": False},
+        },
         "connection": {
             "backend_type": "adb", "ip": DEFAULT_IP, "port": "5555",
             "device_id": "", "debug_mode": False, "mumu_mode": False,
@@ -187,6 +194,8 @@ class SessionEngine:
         self.mode = None
         self.status = "待机"
         self.last_stats = {}
+        self.last_routine = None
+        self.daily = None
         self.was_stopped = False
         self._load()
         try:
@@ -201,7 +210,11 @@ class SessionEngine:
         if isinstance(saved, dict):
             deep_merge(self.config, saved)
         if self.config.get("active_tab") not in TAB_IDS:
-            self.config["active_tab"] = "arena"
+            self.config["active_tab"] = "daily"
+        if not isinstance(self.config.get("daily"), dict):
+            self.config["daily"] = {}
+        self.config["daily"]["order"] = normalize_order(
+            self.config["daily"].get("order"))
         try:
             presets = json.loads(self.preset_path.read_text(encoding="utf-8"))
             saved_preset = (presets.get("sessions") or {}).get(self.session_id)
@@ -232,6 +245,9 @@ class SessionEngine:
             deep_merge(merged, config)
             if merged.get("active_tab") not in TAB_IDS:
                 merged["active_tab"] = self.config.get("active_tab", "arena")
+            if not isinstance(merged.get("daily"), dict):
+                merged["daily"] = {}
+            merged["daily"]["order"] = normalize_order(merged["daily"].get("order"))
             merged["connection"]["backend_type"] = "adb"
             self.config = merged
             self._save()
@@ -241,6 +257,7 @@ class SessionEngine:
         cfg = self.config
         payload = {
             "active_tab": cfg.get("active_tab", "arena"),
+            "daily": copy.deepcopy(cfg.get("daily", {})),
             "connection": copy.deepcopy(cfg.get("connection", {})),
             "shop": copy.deepcopy(cfg.get("shop", {})),
             "penguin": copy.deepcopy(cfg.get("penguin", {})),
@@ -280,6 +297,7 @@ class SessionEngine:
                 stats = json_safe(bot.get_stats())
             except Exception:
                 stats = last_stats
+        routine = self.daily.get_stats() if self.daily is not None else self.last_routine
         return {
             "id": self.session_id,
             "name": SESSION_NAMES.get(self.session_id, self.session_id),
@@ -290,6 +308,7 @@ class SessionEngine:
             "status": status,
             "paused": paused,
             "stats": json_safe(stats),
+            "routine": json_safe(routine),
         }
 
     # ------------------------------------------------------------- connection
@@ -370,6 +389,26 @@ class SessionEngine:
                 raise ValueError("已有任务在运行")
             if self.adb is None:
                 raise ValueError("请先连接 ADB")
+            if mode == "daily":
+                routine = DailyRoutine(
+                    self.adb, self.resource_root, self.config, self._build_bot,
+                    runtime_dir=self.runtime_dir,
+                )
+                if not routine.tasks:
+                    raise ValueError("请至少勾选一个每日任务")
+                self.daily = routine
+                self.bot = routine
+                self.mode = mode
+                self.was_stopped = False
+                self.last_stats = {}
+                self.last_routine = routine.get_stats()
+                self.running = True
+                self.status = "运行中"
+                self.thread = threading.Thread(target=self._run_daily, daemon=True)
+                self.thread.start()
+                logger.info("已开始每日任务: %s",
+                            " → ".join(TASK_LABELS[t["id"]] for t in routine.tasks))
+                return self.snapshot()
             bot, start_call = self._build_bot(mode)
             self.runtime_dir.mkdir(parents=True, exist_ok=True)
             self.bot = bot
@@ -528,6 +567,35 @@ class SessionEngine:
         )
         return bot, bot.run
 
+    def _run_daily(self):
+        with log_session(self.session_id):
+            routine = self.daily
+            final = {}
+            error = None
+            try:
+                final = routine.run() or {}
+            except Exception as exc:
+                error = exc
+                logger.exception("每日任务运行出错: %s", exc)
+            snapshot = routine.get_stats()
+            with self._lock:
+                self.last_stats = json_safe(final) if isinstance(final, dict) else {}
+                self.last_routine = json_safe(snapshot)
+                if error is not None:
+                    self.status = f"出错：{error}"
+                elif snapshot.get("status") == "stopped":
+                    self.status = "已停止"
+                elif snapshot.get("status") == "failed":
+                    failed = next((t for t in snapshot.get("tasks", [])
+                                   if t.get("status") == "failed"), None)
+                    self.status = f"出错：{(failed or {}).get('detail') or '每日任务失败'}"
+                else:
+                    self.status = "已完成"
+                self.running = False
+                self.daily = None
+                self.bot = None
+                self.thread = None
+
     def _run_bot(self, mode, bot, start_call):
         with log_session(self.session_id):
             final = {}
@@ -658,6 +726,7 @@ class EABService:
             "config": config,
             "runtime": {k: snap[k] for k in ("connected", "device_id", "running", "mode", "status", "paused")},
             "stats": snap["stats"],
+            "routine": snap.get("routine"),
             "catalog": self.catalog,
         }
 
@@ -667,6 +736,7 @@ class EABService:
         return {
             "runtime": {k: snap[k] for k in ("connected", "device_id", "running", "mode", "status", "paused")},
             "stats": snap["stats"],
+            "routine": snap.get("routine"),
             "sessions": [{"id": other_id, "name": SESSION_NAMES[other_id],
                           "running": self.sessions[other_id].snapshot()["running"],
                           "connected": self.sessions[other_id].adb is not None}

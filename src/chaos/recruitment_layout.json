@@ -737,6 +737,26 @@
         90,
         80
       ]
+    },
+    "cn_start_context": {
+      "file": "../../nav/nav_exploration_deck.png",
+      "region": [
+        430,
+        80,
+        420,
+        320
+      ],
+      "threshold": 0.9
+    },
+    "cn_resume_context": {
+      "file": "templates/controls/cn_resume_context.png",
+      "region": [
+        650,
+        600,
+        330,
+        120
+      ],
+      "threshold": 0.9
     }
   },
   "button_offset": [

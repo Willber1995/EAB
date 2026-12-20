@@ -262,6 +262,80 @@ class ADBController:
             return False, output or f"ADB shell 명령 실패 (returncode={result.returncode})"
         except Exception as e:
             return False, str(e)
+
+    def list_packages(self) -> list[str]:
+        """Return installed package names on the connected device."""
+        if not self.device_id:
+            return []
+        try:
+            result = self._run_adb(
+                ["-s", self.device_id, "shell", "pm", "list", "packages"],
+                text=True, timeout=15,
+            )
+        except Exception as exc:
+            logger.warning("查询已安装应用失败: %s", exc)
+            return []
+        if result.returncode != 0:
+            return []
+        packages = []
+        for line in (result.stdout or "").splitlines():
+            line = line.strip()
+            if line.startswith("package:"):
+                packages.append(line[len("package:"):].strip())
+        return packages
+
+    def launch_app(self, package: str) -> bool:
+        """Launch an installed app by package name via its launcher activity."""
+        if not self.device_id or not package:
+            return False
+        try:
+            result = self._run_adb(
+                ["-s", self.device_id, "shell", "monkey", "-p", package,
+                 "-c", "android.intent.category.LAUNCHER", "1"],
+                text=True, timeout=20,
+            )
+            output = self._format_completed_output(result)
+            if result.returncode == 0 and "No activities found" not in output:
+                return True
+            logger.warning("monkey 启动失败，尝试 am start: %s", output)
+            result = self._run_adb(
+                ["-s", self.device_id, "shell", "cmd", "package",
+                 "resolve-activity", "--brief", package],
+                text=True, timeout=15,
+            )
+            lines = [line.strip() for line in (result.stdout or "").splitlines() if "/" in line]
+            if result.returncode != 0 or not lines:
+                return False
+            result = self._run_adb(
+                ["-s", self.device_id, "shell", "am", "start", "-n", lines[-1]],
+                text=True, timeout=20,
+            )
+            return result.returncode == 0
+        except Exception as exc:
+            logger.warning("启动应用失败 %s: %s", package, exc)
+            return False
+
+    def foreground_package(self) -> Optional[str]:
+        """Return the focused window's package, or None when it cannot be read."""
+        if not self.device_id:
+            return None
+        try:
+            result = self._run_adb(
+                ["-s", self.device_id, "shell", "dumpsys", "window"],
+                text=True, timeout=10,
+            )
+        except Exception as exc:
+            logger.warning("查询前台应用失败: %s", exc)
+            return None
+        if result.returncode != 0:
+            return None
+        for line in (result.stdout or "").splitlines():
+            if "mCurrentFocus=" not in line and "mFocusedApp=" not in line:
+                continue
+            match = re.search(r"([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)/", line)
+            if match:
+                return match.group(1)
+        return None
     
     def get_devices(self) -> list:
         """
