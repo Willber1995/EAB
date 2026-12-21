@@ -147,6 +147,38 @@ class ArenaBotOfflineTests(unittest.TestCase):
             (1080, 226),              # 继续原任务：切 NPC 对战
         ])
 
+    def test_cn_quick_sweep_icon_is_detected_only_when_enabled(self):
+        quick = cv2.imread(
+            str(ROOT / "tests" / "fixtures" / "arena_cn_quick_sweep_on.png"))
+        self.assertTrue(self.bot._is_quick_sweep_on(quick))
+        self.assertFalse(self.bot._is_team_screen(quick))
+        normal_team = img("07_team_select.png")
+        self.assertFalse(self.bot._is_quick_sweep_on(normal_team))
+        self.assertTrue(self.bot._is_team_screen(normal_team))
+        for im in (self.lobby, img("25_arena_mode_select.png"), self.victory):
+            self.assertFalse(self.bot._is_quick_sweep_on(im))
+
+    def test_cn_team_screen_turns_off_quick_sweep_before_clearing(self):
+        class FakeADB:
+            def __init__(self):
+                self.state = "quick"
+                self.taps = []
+
+            def tap(self, x, y, delay=0.0):
+                self.taps.append((x, y))
+                if (x, y) == ArenaBot.QUICK_SWEEP_TOGGLE and self.state == "quick":
+                    self.state = "team"
+                return True
+
+        fake = FakeADB()
+        bot = ArenaBot(fake, base_dir=str(ROOT))
+        bot._capture = lambda: fake.state
+        bot._sleep = lambda seconds: True
+        bot._is_quick_sweep_on = lambda screen: screen == "quick"
+        bot._is_team_screen = lambda screen: screen == "team"
+        self.assertEqual(bot._prepare_team_screen(2.0), "team")
+        self.assertEqual(fake.taps, [(956, 664)])
+
     def test_cn_arena_entry_switches_from_rival_tab_to_npc_lobby(self):
         class FakeADB:
             def __init__(self, state, mode):

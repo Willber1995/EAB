@@ -67,6 +67,7 @@ class ArenaBot:
     ARENA_NPC_TAB = (1080, 226)    # 竞技场页面右侧「NPC对战」分页
     WEEKLY_REWARD_LEFT = (560, 400)    # 每周排名选择奖励：左侧钻石
     WEEKLY_REWARD_CLAIM = (640, 535)   # 「领取选择的奖励」
+    QUICK_SWEEP_TOGGLE = (956, 664)    # 编队页右下角闪电：快速扫荡/快速对战开关
 
     # 战斗页
     AUTO_BTN = (1125, 30)
@@ -80,6 +81,7 @@ class ArenaBot:
     ARENA_SELECT_THRESHOLD = 0.85
     ARENA_NPC_TAB_THRESHOLD = 0.85
     WEEKLY_REWARD_THRESHOLD = 0.85
+    QUICK_SWEEP_THRESHOLD = 0.85
     AUTO_OFF_CONFIRM_FRAMES = 3     # 连续 3 帧都识别为“A 未开启”才点击，避免误关已开启的自动战斗
     AUTO_TAP_COOLDOWN = 1.2
     VICTORY_THRESHOLD = 0.80
@@ -180,6 +182,10 @@ class ArenaBot:
     def _is_weekly_reward(self, screen: np.ndarray) -> bool:
         """每周一竞技场首次进入时的「每周排名选择奖励」弹窗。"""
         return self._match(screen, "arena_weekly_reward_mark.png") >= self.WEEKLY_REWARD_THRESHOLD
+
+    def _is_quick_sweep_on(self, screen: np.ndarray) -> bool:
+        """编队页右下角闪电图标高亮（快速扫荡/快速对战开启）。"""
+        return self._match(screen, "arena_quick_sweep_on.png") >= self.QUICK_SWEEP_THRESHOLD
 
     def _is_arena_tab(self, screen: np.ndarray) -> bool:
         """国服新版竞技场页面（右侧有「交战对手 / NPC对战」分页图标）。"""
@@ -441,6 +447,23 @@ class ArenaBot:
     def _open_arena_npc_lobby(self) -> Optional[np.ndarray]:
         self._tap(*self.ARENA_NPC_TAB, "右侧「NPC对战」", delay=1.0)
         return self._wait_for(self._is_lobby, 7.0)
+
+    def _prepare_team_screen(self, timeout: float = 10.0) -> Optional[np.ndarray]:
+        """等编队页出现；若右下角闪电（快速扫荡/快速对战）开启则先关掉。"""
+        screen = self._wait_for(
+            lambda s: self._is_team_screen(s) or self._is_quick_sweep_on(s), timeout)
+        if screen is None:
+            return None
+        if self._is_quick_sweep_on(screen):
+            logger.info("检测到编队页右下角闪电：快速扫荡已开启，点击关闭")
+            if not self._tap(*self.QUICK_SWEEP_TOGGLE, "右下角闪电（关闭快速扫荡）", delay=1.0):
+                return None
+            screen = self._wait_for(self._is_team_screen, 6.0)
+            if screen is None:
+                logger.warning("关闭快速扫荡后未确认回到「战斗开始」编队界面")
+                return None
+            logger.info("已关闭快速扫荡，恢复普通战斗")
+        return screen
 
     def _finish_and_return_home(self, status: str, reason: str) -> Dict:
         logger.info("竞技场任务结束，返回主大厅")
@@ -776,10 +799,10 @@ class ArenaBot:
             if not self._tap(*self.CHALLENGE_BTN, "挑战", delay=0.6):
                 return self._finish("stopped", "用户停止")
 
-            team_screen = self._wait_for(self._is_team_screen, 10)
+            team_screen = self._prepare_team_screen(10)
             if team_screen is None:
                 self._save_failure("team_screen_timeout")
-                return self._finish("failed", "未进入编队页面")
+                return self._finish("failed", "未进入编队页面（或快速扫荡关闭失败）")
             battle_screen = self._enter_battle()
             if battle_screen is None:
                 if self.user_action == "stop":
