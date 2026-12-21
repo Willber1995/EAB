@@ -9,12 +9,14 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .game_launcher import GameLauncher, GAME_PACKAGES, TASK_LABELS
+from .local_bluestacks import open_local_bluestacks
 
 logger = logging.getLogger(__name__)
 
 # 默认顺序；用户可在每日任务的 daily.order 中自定义。
-TASK_ORDER = ("wake", "shop", "penguin", "chaos", "arena", "event")
+TASK_ORDER = ("bluestacks", "wake", "shop", "penguin", "chaos", "arena", "event")
 TASK_DESCRIPTIONS = {
+    "bluestacks": "先让路检查 MAA 等占用；空闲才打开本机 BlueStacks 并等待 ADB 就绪，被占用则报错退出",
     "wake": "从模拟器启动游戏，处理登录公告，确认主大厅可用",
     "shop": "前往秘密商店，按本页设置刷新并购买",
     "penguin": "前往精灵之森 → 成长祭坛，按周期购买企鹅",
@@ -32,7 +34,11 @@ def normalize_order(order=None) -> list[str]:
     for task_id in order or ():
         if task_id in TASK_LABELS and task_id not in result:
             result.append(task_id)
-    result.extend(task_id for task_id in TASK_ORDER if task_id not in result)
+    if "bluestacks" not in result:
+        # 新加的「打开本机 BlueStacks」必须排在启动游戏之前。
+        result.insert(0, "bluestacks")
+    result.extend(task_id for task_id in TASK_ORDER
+                  if task_id not in result and task_id != "bluestacks")
     return result
 
 
@@ -139,6 +145,8 @@ class DailyRoutine:
     # ------------------------------------------------------------------ running
     def _run_one(self, task_id: str):
         self._sync_launcher()
+        if task_id == "bluestacks":
+            return open_local_bluestacks(self.adb, should_stop=lambda: self._action == "stop")
         if task_id == "wake":
             self._set_child(self._launcher)
             try:
@@ -197,7 +205,7 @@ class DailyRoutine:
                 if self._recovering or self._game_lost.is_set():
                     misses = 0
                     continue
-                if self._action in ("stop", "pause") or self._current == "wake":
+                if self._action in ("stop", "pause") or self._current in ("wake", "bluestacks"):
                     misses = 0
                     continue
                 if self._game_foreground():
@@ -319,7 +327,8 @@ class DailyRoutine:
                     logger.info("[每日任务 %d/%d] 已停止: %s", index + 1, len(self.tasks), item["label"])
                     break
                 crashed = self._game_lost.is_set()
-                if not crashed and status in ("failed", "error", "stopped"):
+                if (not crashed and task_id != "bluestacks"
+                        and status in ("failed", "error", "stopped")):
                     crashed = not self._game_foreground()
                 if crashed:
                     logger.warning("游戏闪退/离开前台（%s），重启游戏后重试当前任务: %s",
@@ -360,6 +369,10 @@ class DailyRoutine:
                         logger.info("%s 为长驻任务，后续任务不自动执行", item["label"])
                     self._status = "completed"
                     break
+                if task_id == "bluestacks":
+                    # 游戏还没启动，不需要也不能返回主大厅。
+                    index += 1
+                    continue
                 self._sync_launcher()
                 if not self._launcher.go_home():
                     if self._action == "stop":

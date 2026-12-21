@@ -1,8 +1,8 @@
 """从模拟器启动游戏、等待登录并进入主大厅，以及每日任务所需的界面导航。
 
-弹窗扩展点：每日签到、限时活动等登录弹窗尚未内置处理逻辑。实现
-``PopupHandler`` 后用 ``register_popup_handler()`` 注册即可，启动器和返回
-主大厅的循环会在判定界面前先交给处理器；未注册时只记录警告，不盲目点击。
+内置登录弹窗处理：登录公告、每日签到奖励（梅露铃的签到奖励）、辅助英雄
+友情点数抵达、活动礼包广告。其它弹窗可用 ``register_popup_handler()`` 注册
+``PopupHandler``；启动器和返回主大厅的循环会在判定界面前先交给处理器。
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ GAME_PACKAGES = (
 )
 
 TASK_LABELS = {
+    "bluestacks": "打开本机 BlueStacks",
     "wake": "唤醒并进入大厅",
     "shop": "秘密商店",
     "penguin": "企鹅购买",
@@ -144,6 +145,69 @@ class NoticePopup:
         return adb.tap(point[0], point[1], delay=0.8) is not False
 
 
+class DailyAttendancePopup:
+    """每天登录的签到奖励弹窗：点右下角「确认」领取。"""
+
+    name = "每日签到奖励"
+    ROI = (0, 0, 900, 200)
+    THRESHOLD = 0.85
+    CONFIRM_POINT = (1090, 665)
+
+    def __init__(self, resource_root: Path):
+        self._mark = _read_template(Path(resource_root) / "images" / "wake" / "daily_login_mark.png")
+
+    def matches(self, screen: np.ndarray) -> bool:
+        return _match(screen, self._mark, self.THRESHOLD, self.ROI)[1] is not None
+
+    def handle(self, adb, screen: np.ndarray) -> bool:
+        if not self.matches(screen):
+            return False
+        logger.info("检测到每日签到奖励弹窗，点击「确认」(%d, %d)", *self.CONFIRM_POINT)
+        return adb.tap(self.CONFIRM_POINT[0], self.CONFIRM_POINT[1], delay=1.0) is not False
+
+
+class FriendshipPointsPopup:
+    """辅助英雄友情点数抵达弹窗：点底部「点击关闭」。"""
+
+    name = "辅助英雄友情点数"
+    ROI = (300, 60, 1000, 200)
+    THRESHOLD = 0.85
+    CLOSE_POINT = (640, 625)
+
+    def __init__(self, resource_root: Path):
+        self._mark = _read_template(Path(resource_root) / "images" / "wake" / "friend_points_mark.png")
+
+    def matches(self, screen: np.ndarray) -> bool:
+        return _match(screen, self._mark, self.THRESHOLD, self.ROI)[1] is not None
+
+    def handle(self, adb, screen: np.ndarray) -> bool:
+        if not self.matches(screen):
+            return False
+        logger.info("检测到辅助英雄友情点数抵达弹窗，点击关闭 (%d, %d)", *self.CLOSE_POINT)
+        return adb.tap(self.CLOSE_POINT[0], self.CLOSE_POINT[1], delay=1.0) is not False
+
+
+class PromoClosePopup:
+    """登录/回大厅时的活动礼包广告：点底部「× 点击关闭」。"""
+
+    name = "活动礼包广告"
+    ROI = (500, 650, 780, 720)
+    THRESHOLD = 0.80
+    CLOSE_POINT = (640, 695)
+
+    def __init__(self, resource_root: Path):
+        self._mark = _read_template(Path(resource_root) / "images" / "wake" / "promo_close_mark.png")
+
+    def matches(self, screen: np.ndarray) -> bool:
+        return _match(screen, self._mark, self.THRESHOLD, self.ROI)[1] is not None
+
+    def handle(self, adb, screen: np.ndarray) -> bool:
+        if not self.matches(screen):
+            return False
+        logger.info("检测到活动礼包广告弹窗，点击关闭 (%d, %d)", *self.CLOSE_POINT)
+        return adb.tap(self.CLOSE_POINT[0], self.CLOSE_POINT[1], delay=1.0) is not False
+
+
 class GameLauncher:
     """唤醒游戏、处理已知登录弹窗并确认进入主大厅；同时提供任务间导航。"""
 
@@ -158,6 +222,9 @@ class GameLauncher:
         self.runtime_dir = Path(runtime_dir) if runtime_dir else None
         self._action: Optional[str] = None
         self._unknown_back_grace = UNKNOWN_BACK_GRACE_SECONDS
+        # 直接调用 wait_for_lobby 时默认启用；run() 会按“启动前游戏是否已在前台”
+        # 收紧，冷启动加载/标题阶段不做未识别返回。
+        self._unknown_back_enabled = True
         self._stats = {"status": "pending", "package": "", "elapsed_time": 0}
         self._started = 0.0
 
@@ -171,8 +238,13 @@ class GameLauncher:
         self._nav_dir = self.resource_root / "images" / "nav"
         self._nav_templates: dict[str, Optional[np.ndarray]] = {}
 
-        handlers: list[PopupHandler] = [NoticePopup(self.resource_root)]
-        names = {NoticePopup.name}
+        handlers: list[PopupHandler] = [
+            NoticePopup(self.resource_root),
+            DailyAttendancePopup(self.resource_root),
+            FriendshipPointsPopup(self.resource_root),
+            PromoClosePopup(self.resource_root),
+        ]
+        names = {handler.name for handler in handlers}
         for handler in list(extra_popup_handlers or []) + list(POPUP_HANDLERS):
             if handler.name not in names:
                 handlers.append(handler)
@@ -258,6 +330,20 @@ class GameLauncher:
         return (package in GAME_PACKAGES or "epicseven" in package.lower()
                 or "epic7" in package.lower())
 
+    def _is_game_process_running(self, package: str) -> bool:
+        """Whether the game process already exists (background task will resume, not cold start)."""
+        serial = str(getattr(self.adb, "device_id", "") or "")
+        runner = getattr(self.adb, "_run_adb", None)
+        if not callable(runner):
+            return False
+        try:
+            args = (["-s", serial] if serial else []) + ["shell", "pidof", package]
+            result = runner(args, text=True, timeout=5)
+        except Exception as exc:
+            logger.debug("查询游戏进程失败: %s", exc)
+            return False
+        return result.returncode == 0 and bool((result.stdout or "").strip())
+
     def _nav_template(self, name: str) -> Optional[np.ndarray]:
         if name not in self._nav_templates:
             self._nav_templates[name] = _read_template(self._nav_dir / name)
@@ -329,6 +415,10 @@ class GameLauncher:
             return self._finish("failed", str(exc))
         self._stats.update(status="running", package=package, reason="")
         logger.info("启动游戏: %s", package)
+        # 只有游戏进程已存在（后台任务/已在局内）时才启用未识别返回：
+        # 冷启动的加载与标题阶段保持不点击，交给标题/公告和弹窗处理器。
+        self._unknown_back_enabled = (self.is_game_foreground()
+                                      or self._is_game_process_running(package))
         if not self.adb.launch_app(package):
             return self._finish("failed", f"无法启动 {package}")
         screen, status = self.wait_for_lobby(self.timeout)
@@ -375,6 +465,7 @@ class GameLauncher:
             if (unknown_backs < UNKNOWN_BACK_MAX
                     and elapsed >= self._unknown_back_grace
                     and time.monotonic() - last_back_at >= self._unknown_back_grace
+                    and self._unknown_back_enabled
                     and self.is_game_foreground()):
                 unknown_backs += 1
                 last_back_at = time.monotonic()

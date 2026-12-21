@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import cv2
+
 from src.daily_routine import TASK_ORDER, DailyRoutine, enabled_tasks, normalize_order
 from src.game_launcher import GameLauncher
 from src.web_service import EABService
@@ -129,6 +131,73 @@ class GameLauncherTest(unittest.TestCase):
         screen, status = launcher.wait_for_lobby(0.05)
         self.assertEqual(status, "timeout")
         self.assertEqual(adb.taps, [])
+
+    def test_login_popup_chain_confirm_daily_then_close_friend_and_promo(self):
+        daily = cv2.imread(str(REPO / "tests" / "fixtures" / "wake_daily_login.png"))
+        friend = cv2.imread(str(REPO / "tests" / "fixtures" / "wake_friend_points.png"))
+        promo = cv2.imread(str(REPO / "tests" / "fixtures" / "wake_promo_popup.png"))
+        lobby = cv2.imread(str(REPO / "tests" / "fixtures" / "wake_lobby_after_login.png"))
+        adb = _CurrentADB([daily, friend, promo, lobby])
+        launcher = GameLauncher(adb, REPO, timeout=2.0, poll=0.0)
+        launcher._capture = adb.capture_frame
+        launcher._unknown_back_grace = 0.0
+        with patch("src.game_launcher.time.sleep"):
+            screen, status = launcher.wait_for_lobby(2.0)
+        self.assertEqual(status, "completed")
+        self.assertEqual(adb.taps, [(1090, 665), (640, 625), (640, 695)])
+
+    def test_login_popup_markers_only_match_their_own_screen(self):
+        daily = cv2.imread(str(REPO / "tests" / "fixtures" / "wake_daily_login.png"))
+        friend = cv2.imread(str(REPO / "tests" / "fixtures" / "wake_friend_points.png"))
+        promo = cv2.imread(str(REPO / "tests" / "fixtures" / "wake_promo_popup.png"))
+        lobby = cv2.imread(str(REPO / "tests" / "fixtures" / "wake_lobby_after_login.png"))
+        adb = _CurrentADB(["unused"])
+        launcher = GameLauncher(adb, REPO, timeout=1.0, poll=0.0)
+        by_name = {handler.name: handler for handler in launcher.popup_handlers}
+        daily_h, friend_h, promo_h = (by_name["每日签到奖励"], by_name["辅助英雄友情点数"],
+                                      by_name["活动礼包广告"])
+        self.assertTrue(daily_h.matches(daily))
+        self.assertFalse(daily_h.matches(friend))
+        self.assertFalse(daily_h.matches(lobby))
+        self.assertTrue(friend_h.matches(friend))
+        self.assertFalse(friend_h.matches(daily))
+        self.assertFalse(friend_h.matches(promo))
+        self.assertTrue(promo_h.matches(promo))
+        self.assertFalse(promo_h.matches(friend))
+        self.assertFalse(promo_h.matches(lobby))
+
+    def test_cold_start_disables_unknown_back_during_loading(self):
+        adb = _CurrentADB(["unknown"] * 10)
+        launcher = GameLauncher(adb, REPO, timeout=0.3, poll=0.0)
+        launcher.popup_handlers = []
+        launcher._capture = adb.capture_frame
+        launcher._is_home_ui = lambda screen: False
+        launcher._is_home_bg = lambda screen: False
+        launcher._is_title = lambda screen: False
+        launcher._unknown_back_grace = 0.0
+        launcher._unknown_back_enabled = False
+        screen, status = launcher.wait_for_lobby(0.1)
+        self.assertEqual(status, "timeout")
+        self.assertEqual(adb.taps, [])
+
+    def test_existing_game_process_enables_resume_back_fallback(self):
+        adb = _CurrentADB(["unused"], package="com.bluestacks.gamecenter")
+        adb.device_id = "127.0.0.1:5555"
+        calls = []
+
+        class _Result:
+            returncode = 0
+            stdout = "4242\n"
+
+        def fake_run(args, text=False, timeout=None):
+            calls.append(args)
+            return _Result()
+
+        adb._run_adb = fake_run
+        launcher = GameLauncher(adb, REPO, timeout=1.0, poll=0.0)
+        self.assertFalse(launcher.is_game_foreground())
+        self.assertTrue(launcher._is_game_process_running("com.zlongame.cn.epicseven"))
+        self.assertEqual(calls, [["-s", "127.0.0.1:5555", "shell", "pidof", "com.zlongame.cn.epicseven"]])
 
     def test_go_home_and_navigation_taps_only_non_spending_entries(self):
         launcher, adb = self._launcher(["shop", "lobby"])
@@ -328,7 +397,7 @@ class DailyRoutineTest(unittest.TestCase):
     def test_order_normalization_fills_missing_and_drops_invalid(self):
         self.assertEqual(normalize_order(None), list(TASK_ORDER))
         self.assertEqual(normalize_order(["arena", "bogus", "arena", "wake"]),
-                         ["arena", "wake", "shop", "penguin", "chaos", "event"])
+                         ["bluestacks", "arena", "wake", "shop", "penguin", "chaos", "event"])
 
     def test_failure_stops_later_tasks(self):
         routine = self._routine(("shop", "penguin", "arena"),
@@ -369,6 +438,35 @@ class DailyRoutineTest(unittest.TestCase):
         self.assertEqual(stats["status"], "completed")
         self.assertEqual([task["status"] for task in stats["tasks"]], ["done", "done", "skipped"])
         self.assertNotIn("build:arena", routine._launcher.events)
+
+    def test_bluestacks_task_runs_without_go_home_before_wake(self):
+        routine = self._routine(("bluestacks", "wake"))
+        with patch("src.daily_routine.open_local_bluestacks",
+                   return_value={"status": "completed", "reason": "本机 BlueStacks 已打开并连接 ADB 就绪"}) as opener:
+            stats = routine.run()
+
+        self.assertEqual(stats["status"], "completed")
+        self.assertEqual([task["status"] for task in stats["tasks"]], ["done", "done"])
+        opener.assert_called_once()
+        # 打开 BlueStacks 后不能先跑 go_home（游戏尚未启动），直接进入 wake。
+        self.assertEqual(routine._launcher.events, ["wake", "home"])
+
+    def test_bluestacks_yield_failure_stops_queue(self):
+        adb = _CrashADB()
+        adb.package = "com.uncube.launcher3/.HomeActivity"
+        launcher = _RestartLauncher(adb)
+        routine = DailyRoutine(adb, REPO, self._config("bluestacks", "wake"),
+                               lambda task_id: self.fail("不应创建游戏 bot"), launcher=launcher)
+        with patch("src.daily_routine.open_local_bluestacks",
+                   return_value={"status": "failed", "reason": "检测到 MAA(123) 正在运行（可能正在使用 BlueStacks）；按退让原则不抢占，已退出"}), \
+             patch.object(routine, "_recover_game") as recover:
+            stats = routine.run()
+
+        self.assertEqual(stats["status"], "failed")
+        self.assertEqual([task["status"] for task in stats["tasks"]], ["failed", "skipped"])
+        self.assertIn("退让原则", stats["tasks"][0]["detail"])
+        recover.assert_not_called()
+        self.assertEqual(launcher.events, [])
 
     def test_game_crash_relaunches_and_retries_unfinished_tasks_until_queue_ends(self):
         adb = _CrashADB()
@@ -481,7 +579,7 @@ class DailyWebServiceTest(unittest.TestCase):
     def _set_tasks(self, **flags):
         cfg = self.service.state("session_1")["config"]
         cfg["daily"]["tasks"] = {task: bool(flags.get(task)) for task in
-                                 ("wake", "shop", "penguin", "chaos", "arena", "event")}
+                                 ("bluestacks", "wake", "shop", "penguin", "chaos", "arena", "event")}
         self.service.update_config("session_1", cfg)
 
     def test_daily_start_runs_queue_and_exposes_routine_state(self):
@@ -519,10 +617,10 @@ class DailyWebServiceTest(unittest.TestCase):
         cfg["daily"]["order"] = ["arena", "bogus", "wake", "arena"]
         saved = self.service.update_config("session_1", cfg)
         self.assertEqual(saved["daily"]["order"],
-                         ["arena", "wake", "shop", "penguin", "chaos", "event"])
+                         ["bluestacks", "arena", "wake", "shop", "penguin", "chaos", "event"])
         stored = json.loads((Path(self.tmp.name) / "settings.json").read_text(encoding="utf-8"))
         self.assertEqual(stored["sessions"]["session_1"]["daily"]["order"],
-                         ["arena", "wake", "shop", "penguin", "chaos", "event"])
+                         ["bluestacks", "arena", "wake", "shop", "penguin", "chaos", "event"])
 
 
 if __name__ == "__main__":

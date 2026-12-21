@@ -39,7 +39,7 @@ SESSION_NAMES = {"session_1": "会话 1", "session_2": "会话 2"}
 TAB_IDS = ("daily", "shop", "penguin", "chaos", "event", "arena")
 SKY_STONES_PER_REFRESH = 3
 DEFAULT_IP = "127.0.0.1"
-DEFAULT_PORT = 8765
+DEFAULT_PORT = 8786
 CLASS_NAMES = {"knight": "骑士", "warrior": "战士", "soul_weaver": "灵魂使者", "thief": "潜行者"}
 ELEMENT_NAMES = {"dark": "暗", "light": "光", "forest": "自然", "fire": "火焰", "ice": "冰"}
 
@@ -50,7 +50,7 @@ def default_config() -> dict:
         "daily": {
             "package": "",
             "order": list(TASK_ORDER),
-            "tasks": {"wake": True, "shop": False, "penguin": False,
+            "tasks": {"bluestacks": True, "wake": True, "shop": False, "penguin": False,
                       "chaos": False, "arena": False, "event": False},
         },
         "connection": {
@@ -924,13 +924,13 @@ class EABHTTPServer(ThreadingHTTPServer):
         self.service = service
 
 
-def create_server(host="127.0.0.1", port=DEFAULT_PORT, service=None) -> EABHTTPServer:
+def create_server(host="0.0.0.0", port=DEFAULT_PORT, service=None) -> EABHTTPServer:
     return EABHTTPServer((host, port), service or EABService(setup_logging=True))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="EAB 网页服务")
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     args = parser.parse_args(argv)
     service = EABService(setup_logging=True)

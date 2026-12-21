@@ -65,6 +65,8 @@ class ArenaBot:
     HOME_ARENA_BTN = (1200, 390)   # 主大厅右侧「竞技场」
     ARENA_MODE_CARD = (460, 640)   # 竞技场模式选择页中间的「竞技场」卡片
     ARENA_NPC_TAB = (1080, 226)    # 竞技场页面右侧「NPC对战」分页
+    WEEKLY_REWARD_LEFT = (560, 400)    # 每周排名选择奖励：左侧钻石
+    WEEKLY_REWARD_CLAIM = (640, 535)   # 「领取选择的奖励」
 
     # 战斗页
     AUTO_BTN = (1125, 30)
@@ -77,6 +79,7 @@ class ArenaBot:
     HOME_UI_THRESHOLD = 0.80
     ARENA_SELECT_THRESHOLD = 0.85
     ARENA_NPC_TAB_THRESHOLD = 0.85
+    WEEKLY_REWARD_THRESHOLD = 0.85
     AUTO_OFF_CONFIRM_FRAMES = 3     # 连续 3 帧都识别为“A 未开启”才点击，避免误关已开启的自动战斗
     AUTO_TAP_COOLDOWN = 1.2
     VICTORY_THRESHOLD = 0.80
@@ -169,7 +172,14 @@ class ArenaBot:
 
     def _is_arena_select(self, screen: np.ndarray) -> bool:
         """竞技场模式选择页（征召/竞技场/世界竞技场/锦标赛四张卡片）。"""
-        return self._match(screen, "arena_select_mark.png") >= self.ARENA_SELECT_THRESHOLD
+        # 周日结算维护时「竞技场」卡片上的段位徽章会换成“每周结算进行中”，
+        # 入口仍是同一张模式卡片；两种标志任一命中都算已进入模式选择页。
+        return (self._match(screen, "arena_select_mark.png") >= self.ARENA_SELECT_THRESHOLD
+                or self._match(screen, "arena_maintenance_mark.png") >= self.ARENA_SELECT_THRESHOLD)
+
+    def _is_weekly_reward(self, screen: np.ndarray) -> bool:
+        """每周一竞技场首次进入时的「每周排名选择奖励」弹窗。"""
+        return self._match(screen, "arena_weekly_reward_mark.png") >= self.WEEKLY_REWARD_THRESHOLD
 
     def _is_arena_tab(self, screen: np.ndarray) -> bool:
         """国服新版竞技场页面（右侧有「交战对手 / NPC对战」分页图标）。"""
@@ -370,10 +380,7 @@ class ArenaBot:
                 if home is None:
                     return None
             self._tap(*self.HOME_ARENA_BTN, "主大厅「竞技场」", delay=0.9)
-            landed = self._wait_for(
-                lambda s: self._is_arena_select(s) or self._is_arena_tab(s) or self._is_lobby(s),
-                7.0,
-            )
+            landed = self._wait_arena_entry_page(8.0)
             if landed is None:
                 logger.info("未进入竞技场页面，重试（第 %d 次）", attempt)
                 home = self._go_home_lobby(8)
@@ -383,8 +390,7 @@ class ArenaBot:
             if self._is_arena_select(landed):
                 # 旧版模式选择页：点「竞技场」卡片后再等 NPC 对战大厅。
                 self._tap(*self.ARENA_MODE_CARD, "「竞技场」模式", delay=1.0)
-                landed = self._wait_for(
-                    lambda s: self._is_lobby(s) or self._is_arena_tab(s), 7.0)
+                landed = self._wait_arena_entry_page(10.0)
             if landed is not None and not self._is_lobby(landed) and self._is_arena_tab(landed):
                 # 新版直接落在「交战对手」页：切到「NPC对战」。
                 landed = self._open_arena_npc_lobby()
@@ -396,6 +402,40 @@ class ArenaBot:
             if home is None:
                 return None
         self._save_failure("arena_entry_failed")
+        return None
+
+    def _wait_arena_entry_page(self, timeout: float) -> Optional[np.ndarray]:
+        """等待进入竞技场页面；遇到每周排名选择奖励弹窗时选左侧钻石并领取。"""
+        deadline = time.time() + timeout
+        reward_claims = 0
+        while time.time() < deadline:
+            if not self._sleep(0.4):
+                return None
+            screen = self._capture()
+            if screen is None:
+                continue
+            if self._is_weekly_reward(screen):
+                if reward_claims >= 1:
+                    return None
+                reward_claims += 1
+                logger.info("检测到每周排名选择奖励弹窗，选择左侧钻石并领取")
+                if not self._tap(*self.WEEKLY_REWARD_LEFT, "左侧钻石奖励", delay=1.0):
+                    return None
+                if not self._tap(*self.WEEKLY_REWARD_CLAIM, "领取选择的奖励", delay=1.5):
+                    return None
+                gone_deadline = time.time() + 8.0
+                while time.time() < gone_deadline:
+                    if not self._sleep(0.4):
+                        return None
+                    screen = self._capture()
+                    if screen is not None and not self._is_weekly_reward(screen):
+                        break
+                else:
+                    return None
+                deadline = time.time() + timeout
+                continue
+            if self._is_arena_select(screen) or self._is_arena_tab(screen) or self._is_lobby(screen):
+                return screen
         return None
 
     def _open_arena_npc_lobby(self) -> Optional[np.ndarray]:

@@ -236,6 +236,18 @@ select option { background:#101a2d; color:var(--text); }
     <div class="card">
       <h2>每日任务编排<small>顺序可调 · 失败即停</small><span class="save-state"></span></h2>
       <div id="dailyTasks" class="daily-list">
+        <div class="daily-row" data-task="bluestacks">
+          <input type="checkbox" id="daily_bluestacks" data-bind="daily.tasks.bluestacks" aria-label="打开本机 BlueStacks">
+          <label class="daily-main" for="daily_bluestacks">
+            <span class="daily-name">打开本机 BlueStacks</span>
+            <span class="daily-desc">检查 MAA 等应用是否在占用；空闲才打开本机 BlueStacks 并等待 ADB 就绪；被占用或前台是其他应用则报错退出，不抢占。</span>
+          </label>
+          <span class="daily-move">
+            <button class="move-btn" type="button" data-move="up" data-task="bluestacks" aria-label="上移：打开本机 BlueStacks">↑</button>
+            <button class="move-btn" type="button" data-move="down" data-task="bluestacks" aria-label="下移：打开本机 BlueStacks">↓</button>
+          </span>
+          <span class="daily-state" data-task-state="bluestacks">未启用</span>
+        </div>
         <div class="daily-row" data-task="wake">
           <input type="checkbox" id="daily_wake" data-bind="daily.tasks.wake" aria-label="唤醒并进入大厅">
           <label class="daily-main" for="daily_wake">
@@ -482,7 +494,8 @@ select option { background:#101a2d; color:var(--text); }
     ['event', '活动'], ['arena', '竞技场清票']
   ];
   const MODE_LABEL = Object.fromEntries(MODES);
-  const DEFAULT_TASK_ORDER = ['wake', 'shop', 'penguin', 'chaos', 'arena', 'event'];
+  MODE_LABEL.bluestacks = '打开本机 BlueStacks';
+  const DEFAULT_TASK_ORDER = ['bluestacks', 'wake', 'shop', 'penguin', 'chaos', 'arena', 'event'];
   const STAT_LABELS = {
     completed_runs: '已完成', total_refreshes: '刷新次数', successful_refreshes: '刷新成功',
     mystic_medal_bought: '神秘奖牌', covenant_bookmark_bought: '誓约书签',
@@ -601,7 +614,11 @@ select option { background:#101a2d; color:var(--text); }
     for (const id of source) {
       if (DEFAULT_TASK_ORDER.includes(id) && !order.includes(id)) order.push(id);
     }
-    for (const id of DEFAULT_TASK_ORDER) if (!order.includes(id)) order.push(id);
+    for (const id of DEFAULT_TASK_ORDER) {
+      if (order.includes(id)) continue;
+      if (id === 'bluestacks') order.unshift(id);
+      else order.push(id);
+    }
     return order;
   }
 

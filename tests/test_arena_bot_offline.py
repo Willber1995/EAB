@@ -91,6 +91,62 @@ class ArenaBotOfflineTests(unittest.TestCase):
                    self.team, self.victory):
             self.assertFalse(self.bot._is_arena_tab(im))
 
+    def test_cn_arena_maintenance_page_is_recognized_as_mode_select(self):
+        maintenance = cv2.imread(
+            str(ROOT / "tests" / "fixtures" / "arena_cn_maintenance_select.png"))
+        self.assertTrue(self.bot._is_arena_select(maintenance))
+        self.assertFalse(self.bot._is_lobby(maintenance))
+        # 正常模式页与其他大厅/战斗画面仍按原规则判断，不靠时间猜测维护状态。
+        self.assertTrue(self.bot._is_arena_select(img("25_arena_mode_select.png")))
+        for im in (self.lobby, self.team, img("24_home_lobby_ui.png"), self.victory):
+            self.assertFalse(self.bot._is_arena_select(im))
+
+    def test_cn_weekly_rank_reward_popup_is_detected(self):
+        reward = cv2.imread(
+            str(ROOT / "tests" / "fixtures" / "arena_cn_weekly_reward.png"))
+        self.assertTrue(self.bot._is_weekly_reward(reward))
+        for im in (img("25_arena_mode_select.png"), img("27_arena_hub_jiaozhan.png"),
+                   self.lobby, self.team, self.victory):
+            self.assertFalse(self.bot._is_weekly_reward(im))
+
+    def test_cn_monday_weekly_reward_chooses_left_diamond_and_continues_to_npc_lobby(self):
+        class FakeADB:
+            def __init__(self):
+                self.state = "home"
+                self.taps = []
+
+            def tap(self, x, y, delay=0.0):
+                self.taps.append((x, y))
+                if (x, y) == ArenaBot.HOME_ARENA_BTN and self.state == "home":
+                    self.state = "select"
+                elif (x, y) == ArenaBot.ARENA_MODE_CARD and self.state == "select":
+                    self.state = "reward"
+                elif (x, y) == ArenaBot.WEEKLY_REWARD_LEFT and self.state == "reward":
+                    self.state = "reward_selected"
+                elif ((x, y) == ArenaBot.WEEKLY_REWARD_CLAIM
+                      and self.state in ("reward_selected", "reward")):
+                    self.state = "hub"
+                elif (x, y) == ArenaBot.ARENA_NPC_TAB and self.state in ("hub", "npc"):
+                    self.state = "npc"
+                return True
+
+        fake = FakeADB()
+        bot = ArenaBot(fake, base_dir=str(ROOT))
+        bot._capture = lambda: fake.state
+        bot._sleep = lambda seconds: True
+        bot._is_home_ui = lambda screen: screen == "home"
+        bot._is_lobby = lambda screen: screen == "npc"
+        bot._is_arena_tab = lambda screen: screen in ("hub", "npc")
+        bot._is_arena_select = lambda screen: screen == "select"
+        bot._is_weekly_reward = lambda screen: screen in ("reward", "reward_selected")
+        bot._go_home_lobby = lambda timeout=26: "home"
+        self.assertEqual(bot._enter_arena_from_home(), "npc")
+        self.assertEqual(fake.taps, [
+            (1200, 390), (460, 640),
+            (560, 400), (640, 535),   # 左钻石 → 领取选择的奖励
+            (1080, 226),              # 继续原任务：切 NPC 对战
+        ])
+
     def test_cn_arena_entry_switches_from_rival_tab_to_npc_lobby(self):
         class FakeADB:
             def __init__(self, state, mode):
